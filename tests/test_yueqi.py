@@ -1,0 +1,237 @@
+"""YQ wire contract; all generation responses are mocked, no paid requests."""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+import requests
+
+from core import model_catalog, providers, submitted
+from core.apiutil import ApiError, HttpSession
+from core.providers import yueqi as Y
+from core.providers.base import VideoTask
+
+CATALOG = json.loads((Path(__file__).parent / 'fixtures/yueqi-models-20261107.json').read_text(encoding='utf-8'))
+
+
+@pytest.fixture
+def provider():
+    p = Y.YueqiProvider(api_key='fixture', proxy='direct')
+    p._specs = {row['id']: copy.deepcopy(row['request_spec']['capabilities']) for row in CATALOG['data']}
+    return p
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(Y.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(Y.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + seconds))
+    return now
+
+
+def task(model='新seedance2.0-933', **kw):
+    return VideoTask(**dict(dict(model=model, prompt='风吹树叶', duration=5, ratio='9:16', resolution='720p'), **kw))
+
+
+def test_registry_and_offline_capabilities(monkeypatch):
+    assert 'yueqi' in providers._BUILTIN_ORDER
+    from core.cloud_adapters import load
+    from auth_service.studio_auth.adapter_format import select
+    from tools.build_provider_bundle import build
+    classes = load(select(build('yq-test'), {'yueqi'}))
+    assert classes['yueqi'].aliases == ('yq', 'YQ', '约起')
+    assert not providers._check(classes['yueqi'])
+    p = Y.YueqiProvider()
+    monkeypatch.setattr(p.session, 'request', lambda *a, **k: pytest.fail('UI must not query'))
+    caps = p.capabilities()
+    assert caps['supports'] == ['video'] and p.needs_url()
+    assert caps['video']['models'] == [r['id'] for r in CATALOG['data']]
+    assert caps['video']['model_options']['sd2.5新']['max_refs'] == 30
+    assert caps['video']['model_options']['MINIMAXH3-2.0采样']['resolutions'] == ['720p', '1080p']
+    assert caps['video']['model_options']['w3-c1']['max_refs'] == 0
+
+
+def test_fresh_catalog_classifies_opaque_video_and_limits_per_key(monkeypatch):
+    p = Y.YueqiProvider(api_key='fixture')
+    calls = []
+    data = {'data': [dict(id='opaque-next', supported_endpoint_types=['openai-video'],
+                         request_spec={'capabilities': dict(modes=['text', 'multi_reference'],
+                         min_duration=5, max_duration=90, aspect_ratios=['4:3'], resolutions=['2K'], max_images=12)}),
+                     dict(id='chat-hidden', supported_endpoint_types=['openai'])]}
+    def request(*a, **kw):
+        calls.append(a)
+        return data
+    monkeypatch.setattr(p.session, 'request', request)
+    monkeypatch.setattr(providers, 'build', lambda *a, **k: p)
+    result = model_catalog.fetch('yueqi', {'api_key': 'fixture'})
+    assert result['ok'] and result['strict'] and result['models'] == ['opaque-next']
+    caps = model_catalog.apply_catalog(p.capabilities(), result, 'fixture')['video']
+    opts = caps['model_options']['opaque-next']
+    assert opts['durations'] == list(range(5, 91)) and opts['max_refs'] == 12
+    assert opts['ratios'] == ['4:3'] and opts['resolutions'] == ['2K']
+    assert calls == [('GET', '/v1/models')]
+    assert 'fixture' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('data', [{'data': []}, {'data': [dict(id='chat-only', supported_endpoint_types=['openai'])]}])
+def test_no_static_models_granted_by_empty_catalog(data, monkeypatch):
+    p = Y.YueqiProvider(api_key='fixture')
+    monkeypatch.setattr(p.session, 'request', lambda *a, **k: data)
+    assert p.list_models() == [] and p.capabilities()['video']['models'] == []
+
+
+def test_catalog_error_does_not_cache_partial_success(monkeypatch):
+    p = Y.YueqiProvider(api_key='fixture')
+    data = {'data': [CATALOG['data'][0], dict(id='broken', supported_endpoint_types=['openai-video'])]}
+    monkeypatch.setattr(p.session, 'request', lambda *a, **k: data)
+    for _ in range(2):
+        with pytest.raises(ApiError, match='capabilities'):
+            p.list_models()
+        assert p._specs is None
+
+
+@pytest.mark.parametrize('model', Y.MODEL_CAPABILITIES)
+def test_models_payload_create_query_download(model, provider, monkeypatch, clock):
+    calls, saved = [], []
+    t = task(model=model)
+    t.resolution = provider._specs[model]['resolutions'][0]
+    def request(method, path, **kw):
+        calls.append((method, path, kw))
+        if method == 'POST':
+            return {'id': 'task-one', 'status': 'queued'}
+        return {'id': 'task-one', 'status': 'completed', 'download_url': 'https://cdn.test/final.mp4'}
+    monkeypatch.setattr(provider.session, 'request', request)
+    monkeypatch.setattr(provider.session, 'save_item', lambda url, dest, **k: saved.append(url))
+    result = provider.generate_video(t, 'unused.mp4', poll_interval=1, log=lambda _: None)
+    assert [c[:2] for c in calls] == [('POST', '/v1/videos'), ('GET', '/v1/videos/task-one')]
+    assert calls[0][2]['json_body'] == dict(model=model, prompt=t.prompt, seconds=5, aspect_ratio='9:16', resolution=t.resolution)
+    assert calls[0][2]['retries'] == 1 and calls[0][2]['submit'] is True
+    assert result['task_id'] == 'task-one' and result['model'] == model
+    assert saved == ['https://cdn.test/final.mp4'] and clock[0] == 20
+
+
+def test_refs_order_and_duration_not_clamped(provider):
+    t = task(refs=[f'https://refs.test/{n}.png' for n in range(9)], duration=90,
+             extra={'video_refs': ['https://refs.test/v.mp4'], 'audio_refs': ['https://refs.test/a.wav']})
+    body = provider.build_video_body(t, provider._specs[t.model])
+    assert body['images'] == t.refs and body['seconds'] == 90
+    assert body['video_urls'] == t.extra['video_refs'] and body['audio_urls'] == t.extra['audio_refs']
+    assert 'pricing' not in body and 'size' not in body
+
+
+@pytest.mark.parametrize('kw', [dict(refs=['https://refs.test/a.png'] * 10),
+    dict(refs=['data:image/png;base64,abc']), dict(refs=['C:/a.png']),
+    dict(extra={'video_refs': 'https://refs.test/v.mp4'}), dict(extra={'start_frame': 'https://refs.test/a.png'}),
+    dict(extra={'generate_audio': False}), dict(prompt=''), dict(duration=0), dict(duration=5.5)])
+def test_bad_params_never_submit(provider, monkeypatch, kw):
+    calls = []
+    monkeypatch.setattr(provider.session, 'request', lambda *a, **k: calls.append(a))
+    with pytest.raises(ApiError):
+        provider.generate_video(task(**kw), 'unused.mp4', log=lambda _: None)
+    assert calls == []
+
+
+def test_text_only_rejects_refs_and_no_model_name_guessing(provider):
+    with pytest.raises(ApiError, match='上限为 0'):
+        provider.build_video_body(task(model='w3-c1', refs=['https://refs.test/a.png']), provider._specs['w3-c1'])
+    with pytest.raises(ApiError, match='未授权'):
+        provider.generate_video(task(model='wan-model-not-in-this-key'), 'unused.mp4')
+
+
+def test_query_errors_and_completed_without_url_keep_same_task(provider, monkeypatch, clock):
+    results = iter([ApiError('temporary', status=400), ApiError('temporary', status=404),
+                    ValueError('not json'), dict(status='completed', progress=100, storage_status='processing'),
+                    dict(status='completed', storage_status='stored', url='https://cdn.test/final.mp4')])
+    calls, saved, remembered = [], [], []
+    def request(method, path, **kw):
+        calls.append((method, path))
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+    monkeypatch.setattr(provider.session, 'request', request)
+    monkeypatch.setattr(provider.session, 'save_item', lambda *a, **k: saved.append(a))
+    monkeypatch.setattr(Y.submitted, 'remember', lambda *a, **k: remembered.append((a, k)))
+    result = provider.resume({'task_id': 'existing', 'model': 'w3-c1'}, 'unused.mp4', log=lambda _: None)
+    assert result['resumed'] and len(saved) == 1 and clock[0] == 80
+    assert calls == [('GET', '/v1/videos/existing')] * 5
+    assert remembered[0][0] == ('existing',)
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled', 'canceled'])
+def test_explicit_terminal_failure(provider, monkeypatch, status, clock):
+    monkeypatch.setattr(provider.session, 'request', lambda *a, **k: {'status': status, 'error': {'message': 'rejected'}})
+    with pytest.raises(ApiError, match='rejected') as got:
+        provider.resume({'task_id': 'old'}, 'unused.mp4')
+    assert submitted.finished(got.value)
+
+
+@pytest.mark.parametrize('response', [dict(status='failed'), dict(status='completed', progress=100),
+    dict(status='running', inputs={'video_url': 'https://refs.test/ref.mp4'})])
+def test_unconfirmed_result_timeout_retains_ledger(provider, monkeypatch, clock, response):
+    monkeypatch.setattr(provider.session, 'request', lambda *a, **k: response)
+    monkeypatch.setattr(provider.session, 'save_item', lambda *a, **k: pytest.fail('no final video'))
+    with pytest.raises(ApiError, match='原 ID 已保留') as got:
+        provider.resume({'task_id': 'old'}, 'unused.mp4', poll_timeout=21, log=lambda _: None)
+    assert not submitted.finished(got.value)
+
+
+def test_auth_error_stops_query_without_marking_finished(provider, monkeypatch, clock):
+    def request(*a, **kw):
+        raise ApiError('unauthorized', status=401)
+    monkeypatch.setattr(provider.session, 'request', request)
+    with pytest.raises(ApiError, match='修正 Key') as got:
+        provider.resume({'task_id': 'old'}, 'unused.mp4')
+    assert not submitted.finished(got.value) and clock[0] == 0
+
+
+def test_cancel_retains_task(provider, monkeypatch, clock):
+    calls = []
+    monkeypatch.setattr(provider.session, 'request', lambda *a, **k: calls.append(a) or {'status': 'running'})
+    with pytest.raises(ApiError, match='已停止等待') as got:
+        provider.resume({'task_id': 'old'}, 'unused.mp4', cancel=lambda: clock[0] > 1, log=lambda _: None)
+    assert not submitted.finished(got.value) and len(calls) == 1
+
+
+def test_content_202_waits_then_downloads_stored_content(provider, monkeypatch, clock):
+    monkeypatch.setattr(provider.session, 'request', lambda *a, **k: dict(status='completed', storage_status='stored'))
+    pending = [True, False]
+    urls, saves = [], []
+    class Response:
+        is_redirect = False
+        headers = {'Content-Type': 'video/mp4'}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self): pass
+        def __init__(self): self.status_code = 202 if pending.pop(0) else 200
+    def get(url, **kw):
+        urls.append(url)
+        assert kw['allow_redirects'] is False
+        return Response()
+    monkeypatch.setattr(Y.requests, 'get', get)
+    monkeypatch.setattr(provider.session, 'save_item', lambda url, dest, **kw: saves.append(url))
+    provider.resume({'task_id': 'old'}, 'unused.mp4', log=lambda _: None)
+    assert urls == ['https://yueqi.icu/v1/videos/old/content'] * 2
+    assert saves == [urls[-1]] and clock[0] == 20
+
+
+def test_http_201_accepted_and_400_creation_rejected(monkeypatch):
+    response = requests.Response()
+    response.status_code = 201
+    response._content = b'{"id":"created", "status":"queued"}'
+    monkeypatch.setattr(requests, 'request', lambda *a, **k: response)
+    session = HttpSession('fixture', 'https://yueqi.icu', timeout=60, proxy='direct')
+    assert session.request('POST', '/v1/videos', json_body={}, retries=1, submit=True)['id'] == 'created'
+    response.status_code = 400
+    response._content = b'{"error":{"message":"invalid request"}}'
+    with pytest.raises(ApiError) as got:
+        session.request('POST', '/v1/videos', json_body={}, retries=1, submit=True)
+    assert got.value.status == 400 and got.value.err_code != 'submit_uncertain'
+
+
+def test_missing_id_does_not_retry_generation(provider, monkeypatch):
+    calls = []
+    monkeypatch.setattr(provider.session, 'request', lambda *a, **k: calls.append(a) or {})
+    with pytest.raises(ApiError) as got:
+        provider.generate_video(task(), 'unused.mp4', log=lambda _: None)
+    assert got.value.err_code == 'submit_uncertain' and len(calls) == 1

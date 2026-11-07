@@ -1,0 +1,832 @@
+{
+  "data": [
+    {
+      "id": "BD Seedance2.5",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p"
+          ]
+        },
+        "examples": {
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "MINIMAXH3-2.0采样",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "kling-4.0",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p"
+          ]
+        },
+        "examples": {
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "sd2.5新",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 30,
+          "requires_public_urls": true
+        },
+        "examples": {
+          "single_image": {
+            "label": "单图参考",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "image_urls": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "seedance-2.0-fast-通用",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 1,
+          "max_videos": 1,
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "seedance2.5无限并发版",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费",
+        "支持参考图",
+        "支持参考视频",
+        "支持参考音频"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "min_duration": 1,
+          "max_duration": 60,
+          "resolutions": [
+            "480p",
+            "720p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "single_image": {
+            "label": "单图参考",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "image_urls": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "shot-enhanced-2",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "single_image": {
+            "label": "单图参考",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "image_urls": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "vidu-q4",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "vidu-q4-nopeak",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "min_duration": 1,
+          "max_duration": 60,
+          "resolutions": [
+            "720p",
+            "1080p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "w3-c1",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ]
+        },
+        "examples": {
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "wan3.0-vedio-deal",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "480p"
+          ]
+        },
+        "examples": {
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "wan3.0-video-nsfw",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "min_duration": 1,
+          "max_duration": 60,
+          "resolutions": [
+            "480p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "wan3.0-video-prime-deal",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费",
+        "1-30秒"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "min_duration": 1,
+          "max_duration": 30,
+          "resolutions": [
+            "720p"
+          ],
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    },
+    {
+      "id": "新seedance2.0-933",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "request_spec": {
+        "version": "1",
+        "placeholder_syntax": "exact-placeholder-v1",
+        "default_mode": "text",
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 9,
+          "max_videos": 3,
+          "max_audios": 720,
+          "supports_audio": true,
+          "requires_public_urls": true
+        },
+        "examples": {
+          "multi_reference": {
+            "label": "多参考素材",
+            "method": "POST",
+            "path": "/v1/video/generations",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "audios": "{{audios}}",
+              "duration": "{{duration}}",
+              "images": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}",
+              "videos": "{{videos}}"
+            }
+          },
+          "single_image": {
+            "label": "单图参考",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "image_urls": "{{image_urls}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          },
+          "text": {
+            "label": "文生视频",
+            "method": "POST",
+            "path": "/v1/videos",
+            "content_type": "application/json",
+            "body": {
+              "aspect_ratio": "{{aspect_ratio}}",
+              "duration": "{{duration}}",
+              "model": "{{model}}",
+              "prompt": "{{prompt}}",
+              "resolution": "{{resolution}}"
+            }
+          }
+        },
+        "query": {
+          "method": "GET",
+          "path": "/v1/videos/{task_id}",
+          "content_path": "/v1/videos/{task_id}/content"
+        }
+      }
+    }
+  ]
+}

@@ -42,7 +42,7 @@ def isolated(tmp_path, monkeypatch):
 
 def test_all_existing_adapters_and_dependencies_load_without_builtin_imports():
     bundle = build('test')
-    assert len(bundle['providers']) == 28
+    assert len(bundle['providers']) == 29
     classes = C.load(bundle)
     assert set(classes) == {p['id'] for p in bundle['providers']}
     assert not {pid:P._check(cls) for pid,cls in classes.items() if P._check(cls)}
@@ -58,7 +58,7 @@ def test_monitor_bundle_rules_match_real_model_request_paths(monkeypatch):
     b = build('monitor-compat')
     rules = read_catalog(b)
     classes = C.load(b)
-    assert len(rules) == 28
+    assert len(rules) == 29
     supported = 0
     for pid, cls in classes.items():
         if 'reason' in rules[pid]:
@@ -81,7 +81,7 @@ def test_monitor_bundle_rules_match_real_model_request_paths(monkeypatch):
         wire = dict(spec, provider=pid, secret=secret, key_name='检测 Key', revision='a'*64)
         assert validate_config({'protocol':1, 'monitors':[wire]})[0]['url'] == spec['url']
         supported += 1
-    assert supported == 26
+    assert supported == 27
 
 
 def test_refresh_atomic_swap_live_instance_and_rollback(isolated):
@@ -173,10 +173,10 @@ class DenyBuiltins(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0,DenyBuiltins())
 from core.cloud_adapters import load
 classes=load(json.load(open(sys.argv[1],encoding='utf-8')))
-assert len(classes)==28
+assert len(classes)==29
 providers.activate_remote(classes,'test')
 from server import app
-assert len(app.caps_of({}))==28
+assert len(app.caps_of({}))==29
 '''
     r=subprocess.run([sys.executable,'-c',script,str(f)],env=dict(os.environ,STV_MANAGED_ADAPTERS='1',STV_DATA_DIR=str(isolated/'data')),
                      capture_output=True,text=True,timeout=45)

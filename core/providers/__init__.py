@@ -49,7 +49,7 @@ _BUILTIN_ORDER = ["paisio", "lingganya", "zeroapi", "m86", "aicopy", "kunji",
                   # **加了文件就必须加这里** —— 冻结环境（exe）里扫不到目录时会
                   # 退回按这张表挨个 import，不在表里就整家被漏掉（见 _load 的说明）。
                   "yunhui", "xmd", "hongniao", "hzyfai", "cangyuan", "cangyuan_video", "chaomo_banana", "zhongheng",
-                  "valeclouds", "threefatai", "lensforge"]
+                  "valeclouds", "threefatai", "lensforge", "yueqi"]
 
 REGISTRY: dict = {}          # id → 类
 ALIASES: dict = {}           # 别名 → id
