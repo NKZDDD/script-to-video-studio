@@ -1,6 +1,6 @@
 """YQ 约起：统一视频协议；完成生成后还必须等待对象存储就绪。
 
-文档 https://yueqi.icu/docs，目录 /v1/models（2026-11-07 核对）。
+文档 https://yueqi.icu/docs，目录 /v1/models（2026-11-09 核对）。
 模型 ID 原样传递；request_spec.capabilities 优先于描述文案。
 已有任务永远只查询原 ID，HTTP 201、临时查询错误、转存中均不能触发重提。
 """
@@ -16,23 +16,131 @@ from ..apiutil import ApiError, TASK_FATAL, extract_task_id, submit_uncertain, t
 from .base import Provider
 
 # 仅用于未联网时的表单。实际目录和提交前的能力来自当前 Key，不授权其它模型。
-MODEL_CAPABILITIES = {
-    'BD Seedance2.5': {'modes': ['text'], 'resolutions': ['720p']},
-    'MINIMAXH3-2.0采样': {'modes': ['text', 'multi_reference'], 'resolutions': ['720p', '1080p']},
-    'kling-4.0': {'modes': ['text'], 'resolutions': ['720p']},
-    'sd2.5新': {'modes': ['text', 'single_image'], 'resolutions': ['720p'], 'max_images': 30},
-    'seedance-2.0-fast-通用': {'modes': ['text', 'multi_reference'], 'resolutions': ['720p'], 'max_images': 1, 'max_videos': 1},
-    'seedance2.5无限并发版': {'modes': ['text', 'single_image', 'multi_reference'], 'resolutions': ['480p', '720p'], 'min_duration': 1, 'max_duration': 60},
-    'shot-enhanced-2': {'modes': ['text', 'single_image', 'multi_reference'], 'resolutions': ['720p']},
-    'vidu-q4': {'modes': ['text', 'multi_reference'], 'resolutions': ['720p', '1080p']},
-    'vidu-q4-nopeak': {'modes': ['text', 'multi_reference'], 'resolutions': ['720p', '1080p'], 'min_duration': 1, 'max_duration': 60},
-    'w3-c1': {'modes': ['text'], 'resolutions': ['720p', '1080p']},
-    'wan3.0-vedio-deal': {'modes': ['text'], 'resolutions': ['480p']},
-    'wan3.0-video-nsfw': {'modes': ['text', 'multi_reference'], 'resolutions': ['480p'], 'min_duration': 1, 'max_duration': 60},
-    'wan3.0-video-prime-deal': {'modes': ['text', 'multi_reference'], 'resolutions': ['720p'], 'min_duration': 1, 'max_duration': 30},
-    # 720 是上游实际声明，不猜改成其它数；未声明的上限交给服务商验证。
-    '新seedance2.0-933': {'modes': ['text', 'single_image', 'multi_reference'], 'resolutions': ['720p'], 'max_images': 9, 'max_videos': 3, 'max_audios': 720},
-}
+MODEL_CAPABILITIES = {'BD Seedance2.5': {'modes': ['text'], 'resolutions': ['720p']},
+ 'MINIMAXH3-2.0采样': {'modes': ['text', 'multi_reference'],
+                     'resolutions': ['720p', '1080p'],
+                     'requires_public_urls': True},
+ 'kling-4.0': {'modes': ['text'], 'resolutions': ['720p']},
+ 'sd2.5新': {'modes': ['text', 'single_image'],
+            'resolutions': ['720p'],
+            'max_images': 30,
+            'requires_public_urls': True},
+ 'seedance-2.0-fast-通用': {'modes': ['text', 'multi_reference'],
+                          'resolutions': ['720p'],
+                          'max_images': 3,
+                          'max_videos': 3,
+                          'max_audios': 3,
+                          'requires_public_urls': True},
+ 'seedance2.5无限并发版': {'modes': ['text', 'single_image', 'multi_reference'],
+                      'min_duration': 1,
+                      'max_duration': 60,
+                      'resolutions': ['480p', '720p'],
+                      'requires_public_urls': True},
+ 'shot-enhanced-2': {'modes': ['text', 'single_image', 'multi_reference'],
+                     'durations': [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+                     'min_duration': 4,
+                     'max_duration': 15,
+                     'aspect_ratios': ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9'],
+                     'resolutions': ['720p'],
+                     'max_images': 9,
+                     'max_videos': 3,
+                     'requires_public_urls': True},
+ 'vidu-q4': {'modes': ['single_image', 'multi_reference'],
+             'durations': [4, 5, 6, 7, 8, 9, 10],
+             'min_duration': 4,
+             'max_duration': 10,
+             'aspect_ratios': ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9'],
+             'resolutions': ['1080p', '720p'],
+             'max_images': 15,
+             'max_audios': 3,
+             'supports_audio': True,
+             'requires_public_urls': True},
+ 'vidu-q4-nopeak': {'modes': ['text', 'single_image', 'multi_reference'],
+                    'durations': [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+                    'min_duration': 2,
+                    'max_duration': 16,
+                    'aspect_ratios': ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9'],
+                    'resolutions': ['1080p', '720p', '480p'],
+                    'max_images': 10,
+                    'max_audios': 3,
+                    'supports_audio': True,
+                    'requires_public_urls': True},
+ 'w3-c1': {'modes': ['text'], 'resolutions': ['720p', '1080p']},
+ 'wan3.0-vedio-deal': {'modes': ['text', 'single_image', 'multi_reference'],
+                       'durations': [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+                       'min_duration': 5,
+                       'max_duration': 20,
+                       'aspect_ratios': ['16:9', '9:16', '4:3', '3:4', '1:1'],
+                       'resolutions': ['480p'],
+                       'max_images': 10,
+                       'max_videos': 5,
+                       'max_audios': 5,
+                       'supports_audio': True,
+                       'requires_public_urls': True},
+ 'wan3.0-video-nsfw': {'modes': ['text', 'multi_reference'],
+                       'min_duration': 1,
+                       'max_duration': 60,
+                       'resolutions': ['480p'],
+                       'requires_public_urls': True},
+ 'wan3.0-video-prime-deal': {'modes': ['text', 'single_image', 'multi_reference'],
+                             'durations': [5,
+                                           6,
+                                           7,
+                                           8,
+                                           9,
+                                           10,
+                                           11,
+                                           12,
+                                           13,
+                                           14,
+                                           15,
+                                           16,
+                                           17,
+                                           18,
+                                           19,
+                                           20,
+                                           21,
+                                           22,
+                                           23,
+                                           24,
+                                           25,
+                                           26,
+                                           27,
+                                           28,
+                                           29,
+                                           30],
+                             'min_duration': 5,
+                             'max_duration': 30,
+                             'aspect_ratios': ['1:1', '16:9', '4:3', '9:16', '3:4'],
+                             'resolutions': ['720p'],
+                             'max_images': 10,
+                             'max_audios': 5,
+                             'supports_audio': True,
+                             'requires_public_urls': True},
+ '新seedance2.0-933': {'modes': ['text', 'single_image', 'multi_reference'],
+                      'resolutions': ['720p'],
+                      'max_images': 9,
+                      'max_videos': 3,
+                      'max_audios': 720,
+                      'supports_audio': True,
+                      'requires_public_urls': True},
+ '特惠版 Seedance 2.5': {'modes': ['text', 'single_image', 'multi_reference'],
+                      'resolutions': ['1080p'],
+                      'max_images': 9,
+                      'max_audios': 3,
+                      'supports_audio': True,
+                      'requires_public_urls': True},
+ '特惠版 Wan 3': {'modes': ['text', 'single_image', 'multi_reference'],
+               'resolutions': ['1080p'],
+               'max_images': 10,
+               'max_videos': 5,
+               'max_audios': 5,
+               'supports_audio': True,
+               'requires_public_urls': True},
+ '特惠版 Wan 3 快速版': {'modes': ['text'],
+                   'min_duration': 1,
+                   'max_duration': 30,
+                   'resolutions': ['480p', '720p', '1080p']}}
 RATIOS = ['16:9', '9:16']  # 文档明确展示的比例；模型返回枚举时以枚举为准。
 
 
@@ -40,16 +148,16 @@ def model_options(spec):
     modes = spec.get('modes') or []
     images = any(m in modes for m in ('single_image', 'multi_reference'))
     multi = 'multi_reference' in modes
+    image_limit = spec.get('max_images', 0 if modes and not images else None)
     minimum, maximum = spec.get('min_duration'), spec.get('max_duration')
     durations = spec.get('durations') or []
     if not durations and isinstance(minimum, int) and isinstance(maximum, int) and 0 < minimum <= maximum <= 1000:
         durations = list(range(minimum, maximum + 1))
     return dict(durations=durations, ratios=spec.get('aspect_ratios') or RATIOS,
                 resolutions=spec.get('resolutions') or [],
-                max_refs=spec.get('max_images') if images else 0,
-                refs_unlimited=images and spec.get('max_images') is None,
-                max_video_refs=spec.get('max_videos') if multi else 0,
-                max_audio_refs=spec.get('max_audios') if multi else 0,
+                max_refs=image_limit, refs_unlimited=image_limit is None,
+                max_video_refs=spec.get('max_videos', 0 if modes and not multi else None),
+                max_audio_refs=spec.get('max_audios', 0 if modes and not multi else None),
                 supports_audio_refs=multi and spec.get('max_audios') != 0,
                 reference_video_urls_supported=multi, ref_mode='url')
 
@@ -96,6 +204,7 @@ class YueqiProvider(Provider):
     default_base_url = 'https://yueqi.icu'
     supports = ('video',)
     ref_mode = 'url'
+    refresh_bound_capabilities = True
     monitor = {'path': '/v1/models', 'kind': 'models', 'result_path': 'data',
                'auth': 'bearer', 'key_fields': ['api_key']}
 
@@ -139,8 +248,7 @@ class YueqiProvider(Provider):
             opts = model_options(spec)
             schema = dict(durations=opts['durations'], aspect_ratios=opts['ratios'], resolutions=opts['resolutions'])
             for source, target in (('max_refs', 'max_reference_images'), ('max_video_refs', 'max_reference_videos'), ('max_audio_refs', 'max_reference_audios')):
-                if isinstance(opts[source], int):
-                    schema[target] = opts[source]
+                schema[target] = opts[source]
             rows.append(dict(id=model, type='video', capability_schema=schema))
         return rows
 

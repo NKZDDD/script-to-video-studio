@@ -205,9 +205,10 @@ def refresh_models(pid):
         return {'ok': False, 'msg': '该服务商未分配后台 Key'}
     choices = _variants(pid, snapshot)
     def fetch_one(item):
-        # Explicit bindings override provider catalogs that do not filter by Key.
+        # Bindings remain the allowlist; supported adapters refresh only metadata.
         if item.get('models'):
-            result = {'ok': True, 'models': item['models'], 'rows': [{'id': m} for m in item['models']]}
+            result = model_catalog.fetch_bound(pid, {'api_key': item['api_key'],
+                'base_url': item['base_url'], 'proxy': 'direct'}, item['models'])
         else:
             try:
                 result = model_catalog.fetch(pid, {'api_key': item['api_key'], 'base_url': item['base_url'], 'proxy': 'direct'})

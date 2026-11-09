@@ -11,7 +11,7 @@ from core.apiutil import ApiError, HttpSession
 from core.providers import yueqi as Y
 from core.providers.base import VideoTask
 
-CATALOG = json.loads((Path(__file__).parent / 'fixtures/yueqi-models-20261107.json').read_text(encoding='utf-8'))
+CATALOG = json.loads((Path(__file__).parent / 'fixtures/yueqi-models-20261109.json').read_text(encoding='utf-8'))
 
 
 @pytest.fixture
@@ -117,6 +117,27 @@ def test_refs_order_and_duration_not_clamped(provider):
     assert body['images'] == t.refs and body['seconds'] == 90
     assert body['video_urls'] == t.extra['video_refs'] and body['audio_urls'] == t.extra['audio_refs']
     assert 'pricing' not in body and 'size' not in body
+
+
+def test_fast_three_images_are_sent_in_order_and_four_rejected(provider, monkeypatch, clock):
+    calls = []
+    def request(method, path, **kw):
+        calls.append((method, path, kw))
+        return dict(id='fast-task', status='completed', url='https://cdn.test/final.mp4')
+    monkeypatch.setattr(provider.session, 'request', request)
+    monkeypatch.setattr(provider.session, 'save_item', lambda *a, **kw: None)
+    refs = [f'https://refs.test/{i}.png' for i in range(3)]
+    provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs), 'unused.mp4', log=lambda _: None)
+    assert len(calls) == 1 and calls[0][2]['json_body']['images'] == refs
+    with pytest.raises(ApiError, match='上限为 3'):
+        provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs + refs[:1]), 'unused.mp4')
+    assert len(calls) == 1
+
+
+def test_unspecified_modes_are_unknown_not_zero():
+    assert Y.model_options({})['max_refs'] is None
+    assert Y.model_options({'max_images': 3})['max_refs'] == 3
+    assert Y.model_options({'modes': ['text']})['max_refs'] == 0
 
 
 @pytest.mark.parametrize('kw', [dict(refs=['https://refs.test/a.png'] * 10),
