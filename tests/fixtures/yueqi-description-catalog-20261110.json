@@ -1,0 +1,651 @@
+{
+  "data": [
+    {
+      "id": "BD Seedance2.5",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "720P，公开价 4／条，30参支持图文音视频，音视频合计不超过 30 秒",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p"
+          ]
+        }
+      }
+    },
+    {
+      "id": "MINIMAXH3-2.0采样",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "4-15s",
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ],
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "h3-2k",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "福利",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "2k"
+          ]
+        }
+      }
+    },
+    {
+      "id": "kling-4.0",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "10图3音频，720p，4～15秒",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sd2.5新",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "30图片 10 视频 10 音频 720P 原生过真人 支持4-30秒 支持全比例，15000字，按条收费",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 30,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "seedance-2.0-fast-通用",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "15s   9图3视频  或者9 图3 音频",
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 3,
+          "max_videos": 3,
+          "max_audios": 3,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "seedance2.5无限并发版",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": null,
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费",
+        "支持参考图",
+        "支持参考视频",
+        "支持参考音频"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "min_duration": 1,
+          "max_duration": 60,
+          "resolutions": [
+            "480p",
+            "720p"
+          ],
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "shot-enhanced-2",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "Supports 图片·9 · 视频·3\n\n时长范围\n4 ~ 15s\n参考视频时长\n不超过输出时长",
+      "display_capabilities": [
+        "分辨率: 720p",
+        "4–15 秒",
+        "参考图片最多 9 张",
+        "不支持参考音频",
+        "参考视频最多 3 条"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "min_duration": 4,
+          "max_duration": 15,
+          "aspect_ratios": [
+            "1:1",
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 9,
+          "max_videos": 3,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "vidu-q4",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "4-10s",
+      "display_capabilities": [
+        "分辨率: 1080p / 720p",
+        "4–10 秒",
+        "参考图片最多 15 张",
+        "参考音频最多 3 条",
+        "不支持参考视频",
+        "至少需要 1 张参考图"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "single_image",
+            "multi_reference"
+          ],
+          "durations": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "min_duration": 4,
+          "max_duration": 10,
+          "aspect_ratios": [
+            "1:1",
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "resolutions": [
+            "1080p",
+            "720p"
+          ],
+          "max_images": 15,
+          "max_audios": 3,
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "vidu-q4-nopeak",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "2-16s",
+      "display_capabilities": [
+        "分辨率: 1080p / 720p / 480p",
+        "2–16 秒",
+        "参考图片最多 10 张",
+        "参考音频最多 3 条",
+        "不支持参考视频",
+        "1-60秒"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "durations": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ],
+          "min_duration": 2,
+          "max_duration": 16,
+          "aspect_ratios": [
+            "1:1",
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "resolutions": [
+            "1080p",
+            "720p",
+            "480p"
+          ],
+          "max_images": 10,
+          "max_audios": 3,
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "w3-c1",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": null,
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ]
+        }
+      }
+    },
+    {
+      "id": "wan-3.0",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": null,
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ]
+        }
+      }
+    },
+    {
+      "id": "wan-3.0-pro",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": null,
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p"
+          ]
+        }
+      }
+    },
+    {
+      "id": "wan3.0-vedio-deal",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "1-20s",
+      "display_capabilities": [
+        "分辨率: 480p",
+        "5–20 秒",
+        "参考图片最多 10 张",
+        "参考音频最多 5 条",
+        "参考视频最多 5 条"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "durations": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20
+          ],
+          "min_duration": 5,
+          "max_duration": 20,
+          "aspect_ratios": [
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4",
+            "1:1"
+          ],
+          "resolutions": [
+            "480p"
+          ],
+          "max_images": 10,
+          "max_videos": 5,
+          "max_audios": 5,
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "wan3.0-video-nsfw",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": null,
+      "display_capabilities": [
+        "分辨率: 480p/720p/1080p",
+        "1-60秒",
+        "参考视频时长计费"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "multi_reference"
+          ],
+          "min_duration": 1,
+          "max_duration": 60,
+          "resolutions": [
+            "480p"
+          ],
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "wan3.0-video-prime-deal",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": null,
+      "display_capabilities": [
+        "分辨率: 720p",
+        "5–30 秒",
+        "参考图片最多 10 张",
+        "参考音频最多 5 条",
+        "不支持参考视频",
+        "1-30秒"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "durations": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "min_duration": 5,
+          "max_duration": 30,
+          "aspect_ratios": [
+            "1:1",
+            "16:9",
+            "4:3",
+            "9:16",
+            "3:4"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 10,
+          "max_audios": 5,
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "不卡脸seedance-2.0",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "时长\n4–15 秒\n分辨率\n480p / 720p\n画面比例\n16:9 / 9:16 / 4:3 / 3:4 / 1:1\n提示词\n最多 10000 字符\n参考图片\n最多 9张\n参考视频\n最多 3个\n参考音频\n最多 3个",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "480p",
+            "720p"
+          ],
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "新seedance2.0-933",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "只支持竖屏，渠道- 参考9图片 3视频 3音频 720P ，原生过真人，可生成5-15秒，按条收费，特价高质量，比例 9：16，视频描述至少需要10个字符，参考音频和视频3秒以上！",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 9,
+          "max_videos": 3,
+          "max_audios": 720,
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "新满-seedance-933",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "官渠，可返官链，参考9图片 0视频 3音频 720P ，原生过真人，可生成4-15秒，速度很快，平均生成时间4-10分钟，一直稳定，比例：9：16，16：9，1：1，4：3，15000字",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image"
+          ],
+          "resolutions": [
+            "720p"
+          ],
+          "max_images": 9,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "特惠版 Seedance 2.5",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "参考图 9 张 · 参考视频 0 段 · 参考音频 3 段\n\n生成时长\n5～30 秒，步长 1 秒；编辑模式单独校验。",
+      "display_capabilities": null,
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text",
+            "single_image",
+            "multi_reference"
+          ],
+          "resolutions": [
+            "1080p"
+          ],
+          "max_images": 9,
+          "max_audios": 3,
+          "supports_audio": true,
+          "requires_public_urls": true
+        }
+      }
+    },
+    {
+      "id": "特惠版 Wan 3 快速版",
+      "supported_endpoint_types": [
+        "openai-video"
+      ],
+      "description": "特惠版 Wan 3 快速版",
+      "display_capabilities": [
+        "1-30秒"
+      ],
+      "request_spec": {
+        "capabilities": {
+          "modes": [
+            "text"
+          ],
+          "min_duration": 1,
+          "max_duration": 30,
+          "resolutions": [
+            "480p",
+            "720p",
+            "1080p"
+          ]
+        }
+      }
+    }
+  ]
+}

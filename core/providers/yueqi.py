@@ -1,7 +1,7 @@
 """YQ 约起：统一视频协议；完成生成后还必须等待对象存储就绪。
 
-文档 https://yueqi.icu/docs，目录 /v1/models（2026-11-09 核对）。
-模型 ID 原样传递；通常读取 request_spec.capabilities，BD 采用已确认的 30 参规则。
+文档 https://yueqi.icu/docs，目录 /v1/models（2026-11-10 核对参考素材描述）。
+模型 ID 原样传递；已确认的参考素材描述修正优先于不一致的结构化字段。
 已有任务永远只查询原 ID，HTTP 201、临时查询错误、转存中均不能触发重提。
 """
 from __future__ import annotations
@@ -141,7 +141,39 @@ MODEL_CAPABILITIES = {'BD Seedance2.5': {'modes': ['text'], 'resolutions': ['720
                    'min_duration': 1,
                    'max_duration': 30,
                    'resolutions': ['480p', '720p', '1080p']}}
+# 2026-11-10 目录新增；只作离线参数，提交仍按当前 Key 的目录授权。
+MODEL_CAPABILITIES.update({
+    '新满-seedance-933': {'modes': ['text', 'single_image'], 'resolutions': ['720p'],
+                        'max_images': 9, 'requires_public_urls': True},
+    '不卡脸seedance-2.0': {'modes': ['text', 'single_image', 'multi_reference'],
+                        'resolutions': ['480p', '720p'], 'requires_public_urls': True},
+})
 RATIOS = ['16:9', '9:16']  # 文档明确展示的比例；模型返回枚举时以枚举为准。
+
+# 2026-11-10 用户确认以服务商描述为准。精确匹配模型，不猜别名、不解析任意文案。
+# 未列明的字段保留接口声明；None 表示未声明上限，不代表上游无限制。
+REFERENCE_RULES = {
+    'BD Seedance2.5': dict(max_refs=30, max_video_refs=30, max_audio_refs=30, max_total_refs=30,
+                         notes='图片、视频、音频参考素材合计最多 30 项；音视频合计不超过 30 秒，由服务商校验。'),
+    'kling-4.0': dict(max_refs=10, max_video_refs=None, max_audio_refs=3,
+                     notes='最多 10 张图、3 条音频；服务商描述未明确参考视频支持。'),
+    'sd2.5新': dict(max_refs=30, max_video_refs=10, max_audio_refs=10),
+    'seedance-2.0-fast-通用': dict(max_refs=9, max_video_refs=3, max_audio_refs=3,
+                                reference_av_exclusive=True,
+                                notes='最多 9 张图＋3 条视频，或 9 张图＋3 条音频；视频与音频不能同时参考。'),
+    '新seedance2.0-933': dict(max_refs=9, max_video_refs=3, max_audio_refs=3, ratios=['9:16'],
+                            notes='只支持竖屏；最多 9 图、3 视频、3 音频。描述至少 10 字，参考音视频 3 秒以上，由服务商校验。'),
+    '新满-seedance-933': dict(max_refs=9, max_video_refs=0, max_audio_refs=3,
+                            ratios=['9:16', '16:9', '1:1', '4:3']),
+    'shot-enhanced-2': dict(max_refs=9, max_video_refs=3, max_audio_refs=0,
+                            notes='不支持参考音频；参考视频时长不超过输出时长，由服务商校验。'),
+    'vidu-q4': dict(max_refs=15, max_video_refs=0, max_audio_refs=3, min_refs=1),
+    'vidu-q4-nopeak': dict(max_refs=10, max_video_refs=0, max_audio_refs=3),
+    'wan3.0-video-prime-deal': dict(max_refs=10, max_video_refs=0, max_audio_refs=5),
+    '特惠版 Seedance 2.5': dict(max_refs=9, max_video_refs=0, max_audio_refs=3),
+    '不卡脸seedance-2.0': dict(max_refs=9, max_video_refs=3, max_audio_refs=3,
+                            ratios=['16:9', '9:16', '4:3', '3:4', '1:1']),
+}
 
 
 def model_options(spec, model=''):
@@ -160,13 +192,12 @@ def model_options(spec, model=''):
                 max_audio_refs=spec.get('max_audios', 0 if modes and not multi else None),
                 supports_audio_refs=multi and spec.get('max_audios') != 0,
                 reference_video_urls_supported=multi, ref_mode='url')
-    if model == 'BD Seedance2.5':
-        # 2026-11-10 用户确认采用目录描述“30参支持图文音视频”。
-        # 该模型结构化声明错误地仅含 text；离线、刷新和提交共用此修正。
-        options.update(max_refs=30, max_video_refs=30, max_audio_refs=30,
-                       max_total_refs=30, refs_unlimited=False,
-                       supports_audio_refs=True, reference_video_urls_supported=True,
-                       notes='图片、视频、音频参考素材合计最多 30 项；音视频合计不超过 30 秒，由服务商校验。')
+    rules = REFERENCE_RULES.get(model)
+    if rules:
+        options.update({k: list(v) if isinstance(v, list) else v for k, v in rules.items()})
+        options['refs_unlimited'] = options['max_refs'] is None
+        options['supports_audio_refs'] = bool(options['max_audio_refs'])
+        options['reference_video_urls_supported'] = bool(options['max_video_refs'])
     return options
 
 
@@ -257,6 +288,8 @@ class YueqiProvider(Provider):
             schema = dict(durations=opts['durations'], aspect_ratios=opts['ratios'], resolutions=opts['resolutions'])
             for source, target in (('max_refs', 'max_reference_images'), ('max_video_refs', 'max_reference_videos'), ('max_audio_refs', 'max_reference_audios')):
                 schema[target] = opts[source]
+            if 'min_refs' in opts:
+                schema['min_reference_images'] = opts['min_refs']
             rows.append(dict(id=model, type='video', capability_schema=schema))
         return rows
 
@@ -297,6 +330,13 @@ class YueqiProvider(Provider):
                 raise ApiError(f'YQ {task.model} 的 {field} 上限为 {maximum}，本次 {len(refs)}；未提交、未截断素材', kind=TASK_FATAL)
             if refs:
                 body[field] = [_url(ref) for ref in refs]
+        minimum = opts.get('min_refs', 0)
+        if len(body.get('images', [])) < minimum:
+            raise ApiError(f'YQ {task.model} 至少需要 {minimum} 张参考图，请添加参考图后重试；未提交任务', kind=TASK_FATAL)
+        if opts.get('reference_av_exclusive') and body.get('video_urls') and body.get('audio_urls'):
+            raise ApiError(f'YQ {task.model} 的参考视频与参考音频需要二选一，请移除其中一类后重试；未提交任务', kind=TASK_FATAL)
+        if 'ratios' in REFERENCE_RULES.get(task.model, {}) and task.ratio and task.ratio not in opts['ratios']:
+            raise ApiError(f'YQ {task.model} 的比例仅支持 {", ".join(opts["ratios"])}，请修改比例后重试；未提交任务', kind=TASK_FATAL)
         total = sum(len(refs) for _, refs, _ in groups)
         maximum = opts.get('max_total_refs')
         if maximum is not None and total > maximum:

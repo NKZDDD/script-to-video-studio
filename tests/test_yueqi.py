@@ -45,7 +45,7 @@ def test_registry_and_offline_capabilities(monkeypatch):
     monkeypatch.setattr(p.session, 'request', lambda *a, **k: pytest.fail('UI must not query'))
     caps = p.capabilities()
     assert caps['supports'] == ['video'] and p.needs_url()
-    assert caps['video']['models'] == [r['id'] for r in CATALOG['data']]
+    assert set(caps['video']['models']) == {r['id'] for r in CATALOG['data']} | {'新满-seedance-933', '不卡脸seedance-2.0'}
     assert caps['video']['model_options']['sd2.5新']['max_refs'] == 30
     assert caps['video']['model_options']['MINIMAXH3-2.0采样']['resolutions'] == ['720p', '1080p']
     assert caps['video']['model_options']['w3-c1']['max_refs'] == 0
@@ -90,10 +90,12 @@ def test_catalog_error_does_not_cache_partial_success(monkeypatch):
         assert p._specs is None
 
 
-@pytest.mark.parametrize('model', Y.MODEL_CAPABILITIES)
+@pytest.mark.parametrize('model', [r['id'] for r in CATALOG['data']])
 def test_models_payload_create_query_download(model, provider, monkeypatch, clock):
     calls, saved = [], []
     t = task(model=model)
+    if model == 'vidu-q4':
+        t.refs = ['https://refs.test/required.png']
     t.resolution = provider._specs[model]['resolutions'][0]
     def request(method, path, **kw):
         calls.append((method, path, kw))
@@ -104,7 +106,10 @@ def test_models_payload_create_query_download(model, provider, monkeypatch, cloc
     monkeypatch.setattr(provider.session, 'save_item', lambda url, dest, **k: saved.append(url))
     result = provider.generate_video(t, 'unused.mp4', poll_interval=1, log=lambda _: None)
     assert [c[:2] for c in calls] == [('POST', '/v1/videos'), ('GET', '/v1/videos/task-one')]
-    assert calls[0][2]['json_body'] == dict(model=model, prompt=t.prompt, seconds=5, aspect_ratio='9:16', resolution=t.resolution)
+    expected = dict(model=model, prompt=t.prompt, seconds=5, aspect_ratio='9:16', resolution=t.resolution)
+    if t.refs:
+        expected['images'] = t.refs
+    assert calls[0][2]['json_body'] == expected
     assert calls[0][2]['retries'] == 1 and calls[0][2]['submit'] is True
     assert result['task_id'] == 'task-one' and result['model'] == model
     assert saved == ['https://cdn.test/final.mp4'] and clock[0] == 20
@@ -119,17 +124,17 @@ def test_refs_order_and_duration_not_clamped(provider):
     assert 'pricing' not in body and 'size' not in body
 
 
-def test_fast_three_images_are_sent_in_order_and_four_rejected(provider, monkeypatch, clock):
+def test_fast_nine_images_are_sent_in_order_and_ten_rejected(provider, monkeypatch, clock):
     calls = []
     def request(method, path, **kw):
         calls.append((method, path, kw))
         return dict(id='fast-task', status='completed', url='https://cdn.test/final.mp4')
     monkeypatch.setattr(provider.session, 'request', request)
     monkeypatch.setattr(provider.session, 'save_item', lambda *a, **kw: None)
-    refs = [f'https://refs.test/{i}.png' for i in range(3)]
+    refs = [f'https://refs.test/{i}.png' for i in range(9)]
     provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs), 'unused.mp4', log=lambda _: None)
     assert len(calls) == 1 and calls[0][2]['json_body']['images'] == refs
-    with pytest.raises(ApiError, match='上限为 3'):
+    with pytest.raises(ApiError, match='上限为 9'):
         provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs + refs[:1]), 'unused.mp4')
     assert len(calls) == 1
 
