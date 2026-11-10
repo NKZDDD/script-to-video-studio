@@ -147,6 +147,11 @@ MODEL_CAPABILITIES.update({
                         'max_images': 9, 'requires_public_urls': True},
     '不卡脸seedance-2.0': {'modes': ['text', 'single_image', 'multi_reference'],
                         'resolutions': ['480p', '720p'], 'requires_public_urls': True},
+    'wan-3.0': {'modes': ['text', 'single_image', 'multi_reference'],
+                'resolutions': ['720p', '1080p'], 'requires_public_urls': True},
+    'wan-3.0-pro': {'modes': ['text', 'single_image', 'multi_reference'],
+                    'resolutions': ['720p', '1080p'], 'requires_public_urls': True},
+    'h3-2k': {'modes': ['text'], 'resolutions': ['2k']},
 })
 RATIOS = ['16:9', '9:16']  # 文档明确展示的比例；模型返回枚举时以枚举为准。
 
@@ -173,6 +178,10 @@ REFERENCE_RULES = {
     '特惠版 Seedance 2.5': dict(max_refs=9, max_video_refs=0, max_audio_refs=3),
     '不卡脸seedance-2.0': dict(max_refs=9, max_video_refs=3, max_audio_refs=3,
                             ratios=['16:9', '9:16', '4:3', '3:4', '1:1']),
+    'wan-3.0': dict(max_refs=9, max_video_refs=3, max_audio_refs=3,
+                    ratios=['16:9', '9:16', '4:3', '3:4', '1:1'], durations=list(range(4, 31))),
+    'wan-3.0-pro': dict(max_refs=9, max_video_refs=3, max_audio_refs=3,
+                        ratios=['16:9', '9:16', '4:3', '3:4', '1:1'], durations=list(range(4, 31))),
 }
 
 
