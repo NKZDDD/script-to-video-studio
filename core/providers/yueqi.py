@@ -1,7 +1,7 @@
 """YQ 约起：统一视频协议；完成生成后还必须等待对象存储就绪。
 
 文档 https://yueqi.icu/docs，目录 /v1/models（2026-11-09 核对）。
-模型 ID 原样传递；request_spec.capabilities 优先于描述文案。
+模型 ID 原样传递；通常读取 request_spec.capabilities，BD 采用已确认的 30 参规则。
 已有任务永远只查询原 ID，HTTP 201、临时查询错误、转存中均不能触发重提。
 """
 from __future__ import annotations
@@ -144,7 +144,7 @@ MODEL_CAPABILITIES = {'BD Seedance2.5': {'modes': ['text'], 'resolutions': ['720
 RATIOS = ['16:9', '9:16']  # 文档明确展示的比例；模型返回枚举时以枚举为准。
 
 
-def model_options(spec):
+def model_options(spec, model=''):
     modes = spec.get('modes') or []
     images = any(m in modes for m in ('single_image', 'multi_reference'))
     multi = 'multi_reference' in modes
@@ -153,13 +153,21 @@ def model_options(spec):
     durations = spec.get('durations') or []
     if not durations and isinstance(minimum, int) and isinstance(maximum, int) and 0 < minimum <= maximum <= 1000:
         durations = list(range(minimum, maximum + 1))
-    return dict(durations=durations, ratios=spec.get('aspect_ratios') or RATIOS,
+    options = dict(durations=durations, ratios=spec.get('aspect_ratios') or RATIOS,
                 resolutions=spec.get('resolutions') or [],
                 max_refs=image_limit, refs_unlimited=image_limit is None,
                 max_video_refs=spec.get('max_videos', 0 if modes and not multi else None),
                 max_audio_refs=spec.get('max_audios', 0 if modes and not multi else None),
                 supports_audio_refs=multi and spec.get('max_audios') != 0,
                 reference_video_urls_supported=multi, ref_mode='url')
+    if model == 'BD Seedance2.5':
+        # 2026-11-10 用户确认采用目录描述“30参支持图文音视频”。
+        # 该模型结构化声明错误地仅含 text；离线、刷新和提交共用此修正。
+        options.update(max_refs=30, max_video_refs=30, max_audio_refs=30,
+                       max_total_refs=30, refs_unlimited=False,
+                       supports_audio_refs=True, reference_video_urls_supported=True,
+                       notes='图片、视频、音频参考素材合计最多 30 项；音视频合计不超过 30 秒，由服务商校验。')
+    return options
 
 
 def _cancel(cancel):
@@ -220,7 +228,7 @@ class YueqiProvider(Provider):
                         ratios=RATIOS, durations=[], default_duration=5,
                         resolutions=['480p', '720p', '1080p'], max_refs=None,
                         max_video_refs=None, max_audio_refs=None, ref_mode='url',
-                        model_options={k: model_options(v) for k, v in specs.items()},
+                        model_options={k: model_options(v, k) for k, v in specs.items()},
                         notes='参数以当前 Key 的模型能力为准。秒数原样提交，不夹取；参考素材需公网链接。'
                               '每 20 秒查询原任务，完成生成后可能还需等待转存。'))
 
@@ -245,7 +253,7 @@ class YueqiProvider(Provider):
     def catalog_rows(self):
         rows = []
         for model, spec in self._read_specs().items():
-            opts = model_options(spec)
+            opts = model_options(spec, model)
             schema = dict(durations=opts['durations'], aspect_ratios=opts['ratios'], resolutions=opts['resolutions'])
             for source, target in (('max_refs', 'max_reference_images'), ('max_video_refs', 'max_reference_videos'), ('max_audio_refs', 'max_reference_audios')):
                 schema[target] = opts[source]
@@ -274,7 +282,7 @@ class YueqiProvider(Provider):
             body['aspect_ratio'] = task.ratio
         if task.resolution:
             body['resolution'] = task.resolution
-        opts, extra = model_options(spec), task.extra or {}
+        opts, extra = model_options(spec, task.model), task.extra or {}
         groups = [('images', task.refs or [], 'max_refs'),
                   ('video_urls', extra.get('video_refs') or extra.get('videos') or [], 'max_video_refs'),
                   ('audio_urls', extra.get('audio_refs') or extra.get('audios') or [], 'max_audio_refs')]
@@ -289,6 +297,11 @@ class YueqiProvider(Provider):
                 raise ApiError(f'YQ {task.model} 的 {field} 上限为 {maximum}，本次 {len(refs)}；未提交、未截断素材', kind=TASK_FATAL)
             if refs:
                 body[field] = [_url(ref) for ref in refs]
+        total = sum(len(refs) for _, refs, _ in groups)
+        maximum = opts.get('max_total_refs')
+        if maximum is not None and total > maximum:
+            raise ApiError(f'YQ {task.model} 的图片、视频、音频参考素材合计上限为 {maximum}，本次 {total}；'
+                           '请减少参考素材后重试，未提交、未截断素材', kind=TASK_FATAL)
         return body
 
     def _content_url(self, path):
