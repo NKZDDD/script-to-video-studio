@@ -8,6 +8,8 @@ import io
 import os
 import shutil
 import unittest
+import tempfile
+from unittest.mock import patch
 
 from core import settings as ST
 from server.app import api_post
@@ -20,6 +22,15 @@ class ApiTests(unittest.TestCase):
 
     def setUp(self):
         self.pj = new_project()
+        data = tempfile.TemporaryDirectory(prefix="studio-settings-test-")
+        self.addCleanup(data.cleanup)
+        # These form tests need a configured model, not a real provider Key.
+        for override in (
+            patch("server.app.paths.config_path", return_value=os.path.join(data.name, "config.json")),
+            patch("server.app.resolve_chain", return_value=[{"provider": "fixture", "model": "fixture-image"}]),
+        ):
+            override.start()
+            self.addCleanup(override.stop)
 
     def tearDown(self):
         shutil.rmtree(self.pj.root, ignore_errors=True)

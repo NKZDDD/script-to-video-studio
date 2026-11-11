@@ -217,13 +217,13 @@ def test_打包成exe时不给出假的python候选(monkeypatch):
 
 
 
-def test_设置项在config里有默认值():
-    """页面上有的每一项，config 里都要有默认值 —— 否则老 config.json
-    打开设置页会是一片空白，保存一次就把空值存进去了。"""
-    from server.app import load_config
-    cfg = load_config()
-    for k in S.DEFAULTS:
-        assert k in cfg["subtitle"], f"config 里缺 subtitle.{k}"
+def test_旧字幕模块自行补全默认值(tmp_path, monkeypatch):
+    """Studio 已移除字幕入口；遗留模块从空配置读取也应有完整默认值。"""
+    from server import app
+    monkeypatch.setattr(app.paths, "config_path", lambda: str(tmp_path / "config.json"))
+    cfg = app.load_config()
+    assert "subtitle" not in cfg
+    assert S.merged(cfg) == S.DEFAULTS
 
 
 

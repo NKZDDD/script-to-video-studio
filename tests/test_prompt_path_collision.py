@@ -14,11 +14,18 @@
 """
 import os
 import unittest
+from unittest.mock import patch
 
 from core import prompts as P, stages as S
 
 
 class CollisionTests(unittest.TestCase):
+
+    def setUp(self):
+        # Exercise the legacy layout explicitly, not this developer's config.
+        override = patch.object(S.paths, "prompts_dir", return_value=S.PROMPT_DIR)
+        override.start()
+        self.addCleanup(override.stop)
 
     def test_this_checkout_actually_collides(self):
         """先确认前提成立，否则下面几条测了个寂寞。"""
