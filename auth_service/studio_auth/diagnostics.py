@@ -14,6 +14,7 @@ from pydantic import Field
 
 from .admin import Body, WEB, current
 from .service import AuthError, digest
+from .local_timing import Timing
 
 router = APIRouter()
 RETENTION = 30 * 86400
@@ -45,6 +46,7 @@ class Event(Body):
     request_id: str = Field(default='', pattern=r'^(?:[a-f0-9-]{36})?$')
     host: str = Field(default='', max_length=253, pattern=r'^[a-zA-Z0-9.:-]*$')
     version: str = Field(default='', pattern=r'^(?:[0-9]{1,6}(?:\.[0-9]{1,6}){2,3})?$')
+    timing: Timing | None = None
 
 
 class Report(Body):

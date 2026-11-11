@@ -6,6 +6,7 @@ A READY marker is a publication boundary, never permission to start paid work.
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -14,11 +15,14 @@ import re
 import shutil
 import time
 import uuid
+import threading
+import weakref
 
 from . import paths, probe, submitted, independent_c, single_handoff
 from .reference_contract import (MARKER as REFERENCE_MARKER, RULES as REFERENCE_RULES,
                                  SCOPE as CONTRACT_SCOPE, SCOPE_MARKER, REVISION as CONTRACT_REVISION)
 from .store import LOCK, Project, read_json, read_text, write_json, write_text
+from .local_timing import timed_lock
 from .video_duration import positive_seconds
 
 SCHEMA = "studio.production-plan/v1"
@@ -391,10 +395,35 @@ def validate_release(pj: Project, revision: str) -> tuple:
     return plan, blobs, ready
 
 
-def scan(pj: Project) -> dict:
+_publication_guard = threading.Lock()
+_publication_locks = weakref.WeakValueDictionary()
+
+
+def scan(pj: Project, *, background=False) -> dict:
+    # The watcher, a view refresh and a production preflight may meet the same
+    # READY concurrently. Only one may materialize its accepted snapshot.
+    # Never wait here: a foreground caller may already own the store lock while
+    # the background validator is about to commit its active pointer.
+    with _publication_guard:
+        key = os.path.normcase(os.path.abspath(pj.root))
+        guard = _publication_locks.get(key)
+        if guard is None:
+            guard = _publication_locks[key] = threading.Lock()
+    if not guard.acquire(blocking=False):
+        active = read_json(pj.p('07_检查与记录', 'active-plan.json'), {}) or {}
+        return dict(active, legacy=False, errors=[], checking=True)
+    try:
+        return _scan(pj, background=background)
+    finally:
+        guard.release()
+
+
+def _scan(pj: Project, *, background=False) -> dict:
     if pj.meta().get("workflow") != "agent":
         return {"legacy": True, "revision": pj.tasks().get("studio_prompt_revision", "legacy"), "errors": []}
-    with LOCK:
+    # Background validation reads immutable READY material without monopolizing
+    # the global store lock. Commit the small active pointer under that lock.
+    with (nullcontext() if background else timed_lock(LOCK)):
         active = read_json(pj.p("07_检查与记录", "active-plan.json"), {})
         errors = []
         root = Path(pj.p("03_提示词", "releases"))
@@ -430,9 +459,21 @@ def scan(pj: Project) -> dict:
                     for t in frozen[kind + "_tasks"]:
                         t["prompt_ref"] = snap_rel + "/" + t["prompt_ref"][len(prefix):]
                 write_json(str(snap / "tasks.json"), frozen)
-                active = {"revision": revision, "tasks_path": snap_rel + "/tasks.json", "fingerprints": fingerprints,
-                          "activated_at": time.time(), "ready_hash": digest(ready)}
-                write_json(pj.p("07_检查与记录", "active-plan.json"), active)
+                next_active = {"revision": revision, "tasks_path": snap_rel + "/tasks.json", "fingerprints": fingerprints,
+                               "activated_at": time.time(), "ready_hash": digest(ready)}
+                with timed_lock(LOCK):
+                    from .incremental_files import current
+                    pointer = pj.p("07_检查与记录", "active-plan.json")
+                    if current.get() is not None:
+                        current.get().invalidate(pointer)
+                    latest = read_json(pointer, {})
+                    if latest != active:
+                        # Another import/acceptance won the race. Never roll it
+                        # back or compare new material against old fingerprints.
+                        active = latest
+                        break
+                    write_json(pointer, next_active)
+                    active = next_active
             except (ValueError, OSError, KeyError, TypeError, RecursionError) as exc:
                 errors.append({"revision": revision, "message": str(exc)})
         return dict(active, legacy=False, errors=errors)
@@ -491,12 +532,12 @@ def set_quality_review(pj: Project, key: str, rejected: bool) -> dict:
         return {"ok": True, "key": key, "rejected": rejected}
 
 
-def update_reference_contract(pj: Project) -> None:
+def update_reference_contract(pj: Project, *, background=False) -> None:
     """Scope current guidance while preserving locked skills and historical material."""
     if pj.meta().get("workflow") != "agent":
         return
     path = inside(pj.root, "00_项目说明/production-contract.md")
-    with LOCK:
+    with (nullcontext() if background else timed_lock(LOCK)):
         if not path.is_file():
             return
         # This file is Studio-owned and not part of the immutable task/skill hash.
@@ -548,27 +589,38 @@ def _inferred_semantic(task: dict) -> str:
     return "CHAR" if kind == "asset" else "SCSTATE"
 
 
-def view(pj: Project) -> dict:
+def view(pj: Project, *, publication=None, output_states=None) -> dict:
     from . import audio_refs, video_inputs
-    update_reference_contract(pj)
-    publication = scan(pj)
+    from . import local_timing as timing
+    if publication is None:
+        update_reference_contract(pj)
+        publication = scan(pj)
     plan = pj.tasks()
-    rows = [video_inputs.overlay(pj, audio_refs.overlay(pj, t)) if t['kind'] == 'video' else t
-            for t in task_rows(plan, legacy=True)]
-    chosen = selections(pj, rows)
+    with timing.stage('references'):
+        audios = read_json(pj.p(*audio_refs.STATE.split('/')), {}) or {}
+        videos = read_json(pj.p(*video_inputs.STATE.split('/')), {}) or {}
+        rows = [video_inputs.overlay(pj, audio_refs.overlay(pj, t, audios), videos) if t['kind'] == 'video' else t
+                for t in task_rows(plan, legacy=True)]
+    # Background display does not write default selections or acquire the global
+    # store transaction lock. Missing keys already mean selected in the UI.
+    chosen = (read_json(pj.p('07_检查与记录', 'selections.json'), {}) or {}) if output_states else selections(pj, rows)
     reviews = read_json(pj.p("07_检查与记录", "quality-reviews.json"), {}) or {}
     by_output = {t["output"]: t["key"] for t in rows}
     waiting = submitted.pending(pj.root)
+    states = output_states(rows) if output_states else None
     for t in rows:
         t["selected"] = chosen.get(t["key"], True)
         t["rejected"] = reviews.get(t["key"]) is True
-        t["done"] = probe.have_output(str(inside(pj.root, t["output"])))
+        if states is not None:
+            t['done'], t['exists'] = states[t['output']]
+        else:
+            t["done"] = probe.have_output(str(inside(pj.root, t["output"])))
         rec = None if t["done"] else waiting.get(t["output"])
         t["submitted"] = {k: rec.get(k, "") for k in ("task_id", "provider", "submitted_at")} if rec else None
         t["dependencies"] = list(dict.fromkeys(by_output[r["file_ref"]] for r in references(t) if r.get("file_ref") in by_output))
     done = {t["key"] for t in rows if t["done"]}
     for t in rows:
-        t["missing_selection"] = [k for k in t["dependencies"] if k not in done and not chosen.get(k)] if not t["done"] else []
+        t["missing_selection"] = [k for k in t["dependencies"] if k not in done and not chosen.get(k, True)] if not t["done"] else []
     resources = plan.get("resources") or [
         {"id": t["key"], "name": t.get("name") or t["key"], "semantic": _inferred_semantic(t),
          "parent_id": None, "episodes": [t["episode"]] if t.get("episode") else [], "task_key": t["key"]} for t in rows]

@@ -84,11 +84,12 @@ function durationsOf(pid,model) {
 function safe(fn) {return (...a)=>Promise.resolve().then(()=>fn(...a)).catch(e=>notice(e.message,true));}
 async function reloadBoot() {S.boot=await api('bootstrap');S.provider ||= S.boot.capabilities[0]?.id||'';picker();}
 function picker() {$('#project-picker').innerHTML=option('','选择项目',S.root)+S.boot.projects.map(p=>option(p.root,p.title,S.root)).join('');}
-async function loadProject(root=S.root,paint=true,background=false) {
- if(!root)return; const seq=background?S.request:++S.request;const data=await get('project',{root});
+async function loadProject(root=S.root,paint=true,background=false,force=false) {
+ if(!root)return; const seq=background?S.request:++S.request;const data=await get('project',{root,incremental:'1',...(force?{force:'1'}:{})});
  if(seq!==S.request || root!==S.root)return;
  if(background&&($('#dialog').open||document.activeElement?.matches('input,select,textarea')||!['production','handoff','outputs'].includes(S.page)))return;
  const previous=S.data;
+ if(data.refresh?.ready===false){S.data={root,tasks:[],refresh:data.refresh};if(paint)render();return previous;}
  const pending=selectionStates.get(root);
  if(pending)applySelection(data,selectionValues(pending));
  S.data=data;
@@ -123,6 +124,8 @@ function invalidatePlan() {
  if(S.page==='production'&&$('#production-plan'))renderPlan();
 }
 function refreshProjectView(previous) {
+ if(S.data?.refresh?.ready===false||previous?.refresh?.ready===false)return render();
+ renderRefreshStatus();
  if((S.page==='production'&&!$('#resource-tree',main))||(S.page==='outputs'&&!$('#output-list',main)))return render();
  if(S.page==='production') {
   renderTree();renderDetail();renderJobs();renderPlan();
@@ -138,10 +141,19 @@ function render() {
  $$('[data-page]').forEach(b=>b.setAttribute('aria-current',b.dataset.page===S.page?'page':'false'));
  if(!S.boot)return;
  if(S.page==='projects')projects();else if(S.page==='wizard')wizard();else if(S.page==='settings')settings();
- else if(!S.data)main.innerHTML='<p>正在读取项目…</p>';else if(S.page==='handoff')handoff();else if(S.page==='production')production();else outputs();
+ else if(!S.data||S.data.refresh?.ready===false)main.innerHTML='<div class="rv-panel"><p>正在后台读取项目；完成后会自动显示。</p></div>';else if(S.page==='handoff')handoff();else if(S.page==='production')production();else outputs();
+ renderRefreshStatus();
  main.dataset.projectRoot=S.root;main.dataset.viewPage=S.page;
  observeProductionDock();
  if(position){if($('#resource-tree'))$('#resource-tree').scrollTop=position.tree;if($('#resource-detail'))$('#resource-detail').scrollTop=position.detail;scrollTo(position.x,position.y);}
+}
+function renderRefreshStatus(){
+ let box=$('#project-refresh',main);
+ if(!['handoff','production','outputs'].includes(S.page)||!S.data?.refresh){box?.remove();return;}
+ if(!box){box=document.createElement('div');box.id='project-refresh';box.setAttribute('role','status');main.prepend(box);}
+ const r=S.data.refresh,when=r.checked_at?new Date(r.checked_at*1000).toLocaleTimeString():'';
+ const text=r.state==='error'?'后台读取失败，项目文件可能暂时不可访问。保留上次确认的状态，请检查共享盘后刷新。':r.stale?'当前显示上次确认的状态，后台正在重新检查。':r.ready?(r.state==='refreshing'?'后台正在检查文件变化；页面可继续操作。':'项目状态已确认。'):'正在后台读取项目，请稍候。';
+ updateHTML(box,`<div class="rv-notice rv-row ${r.state==='error'?'is-error':''}"><span>${esc(text)}${when?' 上次确认：'+esc(when):''}</span>${btn('立即刷新','refresh')}</div>`);
 }
 function projects() {
  main.innerHTML=heading('项目工作区','从一个项目，开始制作','锁定设定与本机路径，让 Agent 把材料直接交到这里。',
@@ -673,12 +685,12 @@ const actions={
  'back-top':backToTop,
  'new':()=>beginWizard(), 'batch':()=>{beginWizard();S.wizard.batch='项目一\n项目二';wizard();},
  'back-projects':()=>show('projects'), 'production':()=>show('production'),'handoff':()=>show('handoff'),
- 'open':async e=>{S.root=e.dataset.root;S.data=null;S.detail='';picker();await loadProject(S.root,false);show(S.data.tasks.length?'production':'handoff');},
+ 'open':async e=>{S.root=e.dataset.root;S.data=null;S.detail='';picker();await loadProject(S.root,false);show(S.data.refresh?.ready===false||S.data.tasks.length?'production':'handoff');},
  'archive':async e=>{const on=e.dataset.archived==='true';await api('archive',{root:e.dataset.root,archived:on});await reloadBoot();projects();notice(on?'已归档：项目文件都还在，只是不在列表里显示。要找回，在「项目状态」里选「已归档」，点「恢复」。':'已恢复，项目回到列表里。');},
  'wizard-step':e=>{wizardSave();S.step=+e.dataset.step;wizard();},
  'wizard-prev':()=>{wizardSave();S.step=Math.max(0,S.step-1);wizard();},
  'wizard-next':()=>{if(!$('#wizard-form').reportValidity())return;wizardSave();S.step++;wizard();},
- 'wizard-create':wizardCreate, 'refresh':()=>loadProject(),
+ 'wizard-create':wizardCreate, 'refresh':()=>loadProject(S.root,true,false,true),
  'handoff-export':async()=>{const d=await post('handoff/export');S.remote={root:S.root,html:`交接包已生成：${d.files} 个文件，${Math.max(1,Math.round(d.bytes/1024))} KB，本次新版本号从 ${esc(d.next_revision)} 开始。${fileLink(d.rel,'下载交接包')}<br><code>${esc(d.file)}</code>`};handoff();},
  'copy-template':async()=>{await navigator.clipboard.writeText(S.data.template);notice('已复制完整 Agent 模板。');},
  'source':async()=>{const root=S.root;const d=await get('prompt',{root,rel:'01_剧本与分段/原始素材.txt'});if(root!==S.root)return;dialog('项目原文',`<textarea id="source-edit" rows="16">${esc(d.text)}</textarea>${btn('保存原文','save-source','',true)}`);},

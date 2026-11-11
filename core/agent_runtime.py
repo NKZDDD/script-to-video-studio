@@ -12,6 +12,7 @@ from . import agent_projects as A, audio_refs, diagnose, probe, produce, resourc
 from .apiutil import _wrong_kind, _incomplete_image, MIN_BYTES, MEDIA_IMAGE
 from .executor import GATE, Job, run_batch
 from .store import LOCK, read_json, read_text, write_json, write_text
+from .local_timing import timed_lock
 from .video_duration import positive_seconds, protocol_note, validate_override
 
 
@@ -322,6 +323,9 @@ class ChildJob(Job):
         if getattr(self, 'defer_failure', False) and kw.get('state') in ('failed', 'aborted'):
             parent_kw['state'] = 'pending'
         self.parent.set_item(key, **parent_kw)
+        if kw.get('state') in _FINAL:
+            from .project_snapshot import invalidate
+            invalidate(self.project_root, output_only=True)
 
     def log(self, key, message):
         super().log(key, message)
@@ -330,7 +334,7 @@ class ChildJob(Job):
 
 def start(pj, cfg, caps, resolve_cfg, jobs, only=None, expected_revision=None, llm_factory=None):
     """`llm_factory` 只用在一件事上：被审核拒绝时改写提示词再重发（见 soften.py）。"""
-    with LOCK:
+    with timed_lock(LOCK):
         others = busy(jobs, pj.root)
         result = preview(pj, cfg, caps, resolve_cfg, only, running=others)
         if expected_revision is not None and result["revision"] != expected_revision:

@@ -19,6 +19,7 @@ _start_lock = threading.Lock()
 _thread = None
 _dropped = 0
 _failed = False
+_project_sampled = {}
 MAX_ROWS = 2000
 RETENTION = 7 * 86400
 
@@ -92,7 +93,7 @@ def version():
 
 
 def emit(owner, kind, operation, started, *, error=None, status=0, request_id='', target='',
-         details=None, local_only=False):
+         details=None, local_only=False, timing=None):
     global _thread, _dropped
     if not owner:
         return
@@ -106,6 +107,9 @@ def emit(owner, kind, operation, started, *, error=None, status=0, request_id=''
             status=status or inferred, category=category, request_id=request_id, host=host(target), version=version())
         if details is not None:
             event['details'] = details
+        if timing is not None:
+            from .local_timing import clean
+            event['timing'] = clean(timing)
         if local_only:
             event['_local_only'] = True
         _queue.put_nowait((owner, event))
@@ -185,7 +189,20 @@ def send(manager):
         while len(json.dumps(body).encode('utf-8')) > 14000 and len(events) > 1:
             events.pop()
             rows.pop()
-        result = manager._post('diagnostics', body, token)
+        if time.monotonic() < getattr(manager, '_diagnostics_legacy_until', 0):
+            for event in events:
+                event.pop('timing', None)
+        try:
+            result = manager._post('diagnostics', body, token)
+        except Exception as exc:
+            if getattr(exc, 'status', 0) != 422 or not any('timing' in e for e in events):
+                raise
+            # Older auth services reject new optional fields. Keep full local
+            # evidence, but let the existing basic outbox continue draining.
+            for event in events:
+                event.pop('timing', None)
+            result = manager._post('diagnostics', body, token)
+            manager._diagnostics_legacy_until = time.monotonic() + 300
         if result.get('accepted') == [event['event_id'] for event in events]:
             with db:
                 db.executemany('DELETE FROM diagnostics WHERE id=?', [(row[0],) for row in rows])
@@ -255,16 +272,29 @@ def local_request(fn):
         owner, started, error = identity(manager) if manager else None, time.monotonic(), None
         self._diagnostic_status = 200
         self._diagnostic_exception = None
+        from . import local_timing
+        context = local_timing.collect()
+        evidence = context.__enter__()
         try:
             return fn(self, *args, **kwargs)
         except Exception as exc:
             error = exc
             raise
         finally:
+            context.__exit__(None, None, None)
+            sampled = False
+            if route == '/api/agent/project' and owner:
+                now = time.monotonic()
+                sampled = now - _project_sampled.get(owner[0], 0) >= 60
+                if sampled:
+                    if len(_project_sampled) >= 256:
+                        _project_sampled.clear()
+                    _project_sampled[owner[0]] = now
             if selected and (route != '/api/agent/project' or time.monotonic()-started >= 1 or
-                             error is not None or self._diagnostic_status >= 400):
+                             sampled or error is not None or self._diagnostic_status >= 400):
                 error = error or self._diagnostic_exception
                 from .request_trace import error_info
                 emit(owner, 'local', route, started, error=error, status=self._diagnostic_status,
-                     details=dict(stage='request', **error_info(error)) if error else None, local_only=not basic)
+                     details=dict(stage='request', **error_info(error)) if error else None, local_only=not basic,
+                     timing=evidence)
     return wrapped

@@ -11,6 +11,7 @@ import time
 
 from core import agent_handoff as H, agent_projects as A, agent_runtime as R, assemble, audio_refs, bulk_place, diagnose, paths, recycle, submitted, video_inputs
 from core.store import LOCK, Project, list_projects, read_json, write_json, write_text
+from core.local_timing import stage
 
 
 def projects(cfg):
@@ -31,14 +32,14 @@ def projects(cfg):
     return list(found.values())
 
 
-def project(root, cfg):
+def project(root, cfg, *, check_disk=True):
     resolved = os.path.abspath(root or "")
     key = os.path.normcase(resolved)
     bases = {os.path.normcase(os.path.abspath(base))
              for base in [cfg["projects_dir"]] + list(cfg.get("agent_project_dirs") or [])}
     # The list includes direct child directories. Checking one registered path
     # must not read every sibling's metadata, failures and active plan over SMB.
-    if os.path.dirname(key) not in bases or not os.path.isdir(resolved):
+    if os.path.dirname(key) not in bases or (check_disk and not os.path.isdir(resolved)):
         raise ValueError("项目未登记，请从项目列表打开")
     return Project(root)
 
@@ -146,14 +147,20 @@ def get(app, path, q):
     if path == "/api/agent/updates":
         from core.updates import MANAGER, active_jobs
         return dict(MANAGER.status(), active_jobs=active_jobs(app.JOBS))
-    cfg = app.load_config()
+    with stage('configuration'):
+        cfg = app.load_config()
     if path == "/api/agent/bootstrap":
         return bootstrap(app, cfg)
     if path == "/api/agent/projects":
         return {"projects": projects(cfg)}
     if path == "/api/agent/runtime":
         return R.runtime(app.JOBS)
-    pj = project((q.get("root") or [""])[0], cfg)
+    incremental = path == '/api/agent/project' and q.get('incremental') == ['1']
+    root = (q.get('root') or [''])[0]
+    pj = project(root, cfg, check_disk=False) if incremental else project(root, cfg)
+    if incremental:
+        from core import project_snapshot
+        return project_snapshot.request(app, pj, cfg, force=q.get('force') == ['1'])
     if path == "/api/agent/project":
         data = A.view(pj)
         data["production"] = R.settings(pj, app.caps_of(cfg), cfg)
@@ -217,6 +224,18 @@ def get(app, path, q):
 
 
 def post(app, path, body):
+    from core import project_snapshot
+    try:
+        result = _post(app, path, body)
+        project_snapshot.confirm_change(body.get('root'), path, result)
+        return result
+    finally:
+        # Also invalidate on a partially completed mutation (e.g. an interrupted
+        # file replacement). A rejected operation merely causes another read.
+        project_snapshot.invalidate(body.get('root'))
+
+
+def _post(app, path, body):
     if path.startswith("/api/agent/updates/"):
         from core.updates import MANAGER
         if path.endswith("/check"):
@@ -374,20 +393,29 @@ def post(app, path, body):
         pj.save_meta(meta)
         return {"ok": True}
     if path == "/api/agent/dependencies":
-        data = A.view(pj)
-        bykey = {t["key"]: t for t in data["tasks"]}
-        changes = {}
+        # Dependency selection needs the material graph, not a full rendered
+        # project view or media checks for every unselected task.
+        A.scan(pj)
+        rows = A.task_rows(pj.tasks(), legacy=True)
+        chosen = read_json(pj.p('07_检查与记录', 'selections.json'), {}) or {}
+        bykey = {t['key']: t for t in rows}
+        byoutput = {t['output']: t['key'] for t in rows}
+        changes, checked = {}, set()
         def add(k):
-            if k in changes or R.valid_output(str(A.inside(pj.root, bykey[k]["output"]))):
+            if k in checked:
+                return
+            checked.add(k)
+            if R.valid_output(str(A.inside(pj.root, bykey[k]["output"]))):
                 return
             changes[k] = True
-            for d in bykey[k]["dependencies"]:
-                add(d)
-        for t in data["tasks"]:
-            if t["selected"]:
+            for ref in A.references(bykey[k]):
+                dep = byoutput.get(ref.get('file_ref'))
+                if dep:
+                    add(dep)
+        for t in rows:
+            if chosen.get(t['key'], True):
                 add(t["key"])
-        A.select(pj, changes)
-        return {"ok": True}
+        return {'ok': True, 'selections': A.select(pj, changes)}
     if path == "/api/agent/production-settings":
         value = R.validate_settings(body.get("settings") or {}, caps)
         saved = R.settings(pj, caps, cfg)
@@ -531,11 +559,24 @@ def post(app, path, body):
 
 def watch(app, stop):
     """Scan on startup and periodically, even while no browser page is open."""
+    from core.incremental_files import Reader
+    from core.project_snapshot import Entry
+    discovery, entries, rows, discover_at = Reader(), {}, [], 0
     while not stop.is_set():
         try:
-            for row in projects(app.load_config()):
+            if time.monotonic() >= discover_at:
+                # Project discovery is separate from the five-second active
+                # publication check; shared-drive reads never hold STORE_LOCK.
+                with discovery.cycle():
+                    rows = projects(app.load_config())
+                entries = {r['root']: entries.get(r['root']) or Entry() for r in rows
+                           if r['workflow'] == 'agent' and not r['archived']}
+                discover_at = time.monotonic() + 30
+            for row in rows:
                 if row["workflow"] == "agent" and not row["archived"]:
-                    A.scan(Project(row["root"]))
+                    entry = entries[row['root']]
+                    with entry.reader.cycle():
+                        entry.publication_view(Project(row['root']), False)
         except Exception as exc:
             print(f"[Agent 发布扫描] {exc}")
         stop.wait(5)

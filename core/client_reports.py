@@ -138,7 +138,16 @@ def _send(manager, owner, rid, reason, hours, payload):
             db.execute('UPDATE manual_reports SET payload=?,state=?,message=? WHERE id=? AND owner=?',
                        (json.dumps(payload, ensure_ascii=False), 'sending', '正在发送日志', rid, owner[0]))
         try:
-            result = manager.send_client_report(payload, owner[0])
+            try:
+                result = manager.send_client_report(payload, owner[0])
+            except Exception as exc:
+                if getattr(exc, 'status', 0) != 422 or not any('timing' in e for e in payload.get('events', [])):
+                    raise
+                import copy
+                compatible = copy.deepcopy(payload)
+                for event in compatible['events']:
+                    event.pop('timing', None)
+                result = manager.send_client_report(compatible, owner[0])
         except Exception as exc:
             code = getattr(exc, 'status', 0)
             auth_message = {
@@ -165,9 +174,12 @@ def _send(manager, owner, rid, reason, hours, payload):
         if str(exc) == 'account_changed':
             message = '上报期间账号已切换，请登录原账号后重试'
     finally:
-        try:
-            with connect(owner[2]) as db:
-                db.execute('UPDATE manual_reports SET state=?,message=? WHERE owner=? AND id=?', (state, message, owner[0], rid))
-        finally:
-            with _lock:
+        # A visible terminal state must also be retryable. Publish the result
+        # and release the in-flight marker together, under the same local lock
+        # used by status/start; all network waits have already finished.
+        with _lock:
+            try:
+                with connect(owner[2]) as db:
+                    db.execute('UPDATE manual_reports SET state=?,message=? WHERE owner=? AND id=?', (state, message, owner[0], rid))
+            finally:
                 _busy.discard((owner[0], rid))

@@ -2589,9 +2589,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, data, code: int = 200, headers=None):
         from server import provider_view
-        data = provider_view.diagnostics(data)
-        self._send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"),
-                   "application/json; charset=utf-8", headers)
+        from core.local_timing import stage
+        with stage('json_encode'):
+            data = provider_view.diagnostics(data)
+            payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        with stage('response_write'):
+            self._send(code, payload, "application/json; charset=utf-8", headers)
 
     def _login(self):
         with _LOGIN_INIT:

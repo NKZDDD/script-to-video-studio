@@ -31,11 +31,12 @@ def refs(task):
     return out
 
 
-def overlay(pj, task):
+def overlay(pj, task, state=None):
     """Snapshot tasks already have the field; never reload mutable settings for them."""
     if task.get('_audio_refs_frozen'):
         return task
-    state = read_json(pj.p(*STATE.split('/')), {}) or {}
+    if state is None:
+        state = read_json(pj.p(*STATE.split('/')), {}) or {}
     out = dict(task)
     out['reference_audios'] = state.get(task['output'], refs(task))
     out['_audio_refs_frozen'] = True

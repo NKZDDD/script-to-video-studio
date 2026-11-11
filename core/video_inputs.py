@@ -29,10 +29,11 @@ def refs(task):
     return out
 
 
-def overlay(pj, task):
+def overlay(pj, task, state=None):
     if task.get('_video_refs_frozen'):
         return task
-    state = read_json(pj.p(*STATE.split('/')), {}) or {}
+    if state is None:
+        state = read_json(pj.p(*STATE.split('/')), {}) or {}
     out = dict(task)
     out['reference_videos'] = state.get(task['output'], refs(task))
     out['_video_refs_frozen'] = True

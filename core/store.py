@@ -9,6 +9,7 @@ import os
 import threading
 import time
 from typing import Any, Callable, Optional
+from .local_timing import timed_lock
 
 # 同一把可重入锁保护所有 JSON 读写。
 # 必须连读也锁住：Windows 上 os.replace 目标文件若被别的线程打开着读，会 WinError 5。
@@ -28,7 +29,11 @@ DIRS = [
 
 
 def read_json(path: str, default: Any = None) -> Any:
-    with LOCK:
+    from .incremental_files import current
+    reader = current.get()
+    if reader is not None:
+        return reader.read(path, default)
+    with timed_lock(LOCK):
         if not os.path.isfile(path):
             return default
         try:
@@ -39,7 +44,7 @@ def read_json(path: str, default: Any = None) -> Any:
 
 
 def write_json(path: str, data: Any) -> None:
-    with LOCK:
+    with timed_lock(LOCK):
         os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -48,6 +53,9 @@ def write_json(path: str, data: Any) -> None:
         for i in range(5):
             try:
                 os.replace(tmp, path)
+                from .incremental_files import current
+                if current.get() is not None:
+                    current.get().invalidate(path)
                 return
             except PermissionError:
                 if i == 4:
@@ -56,6 +64,10 @@ def write_json(path: str, data: Any) -> None:
 
 
 def read_text(path: str) -> str:
+    from .incremental_files import current
+    reader = current.get()
+    if reader is not None:
+        return reader.read(path, text=True)
     with open(path, "r", encoding="utf-8-sig") as f:
         return f.read().strip()
 
