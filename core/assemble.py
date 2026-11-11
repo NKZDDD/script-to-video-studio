@@ -398,22 +398,42 @@ def _run(cmd, cancel, deadline) -> str:
 
 def reroll(pj, key: str) -> dict:
     """图片或视频先备份再重抽；提示词、参考图、输出路径保持不变。"""
-    task = next((t for t in A.task_rows(pj.tasks(), legacy=True) if t["key"] == key), None)
-    if not task:
-        raise ValueError("任务不存在，请刷新后再试")
-    current = A.inside(pj.root, task["output"])
-    if not R.valid_output(str(current)):
-        media = "视频" if task["kind"] == "video" else "图片"
-        raise ValueError(f"这一项还没有有效{media}，直接生产即可，不需要重新抽卡")
-    backup_dir = (BACKUP_DIR if task["kind"] == "video" else
-                  (current.parent.relative_to(Path(pj.root).resolve()) / "_抽卡备份").as_posix())
-    folder = A.inside(pj.root, backup_dir)
-    folder.mkdir(parents=True, exist_ok=True)
-    backup = folder / f"{current.stem}_{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns()}{current.suffix}"
-    os.replace(current, backup)
-    submitted.clear(pj.root, task["output"])
-    A.select(pj, {key: True})
-    return {"ok": True, "backup": f"{backup_dir}/{backup.name}"}
+    return {"ok": True, "backup": reroll_many(pj, [key])[0]["backup"]}
+
+
+def reroll_many(pj, keys: list[str]) -> list[dict]:
+    """Validate the whole selection before moving outputs; restore on backup failure."""
+    if not isinstance(keys, list) or not keys or any(not isinstance(k, str) or not k for k in keys):
+        raise ValueError("请勾选需要重新抽卡的已完成任务")
+    bykey = {t["key"]: t for t in A.task_rows(pj.tasks(), legacy=True)}
+    tasks = []
+    for key in dict.fromkeys(keys):
+        task = bykey.get(key)
+        if not task:
+            raise ValueError("任务不存在，请刷新后再试：" + key)
+        if not R.valid_output(str(A.inside(pj.root, task["output"]))):
+            media = "视频" if task["kind"] == "video" else "图片"
+            raise ValueError(f"{key} 还没有有效{media}，直接生产即可，不需要重新抽卡")
+        tasks.append(task)
+    moved = []
+    try:
+        for task in tasks:
+            current = A.inside(pj.root, task["output"])
+            backup_dir = (BACKUP_DIR if task["kind"] == "video" else
+                          (current.parent.relative_to(Path(pj.root).resolve()) / "_抽卡备份").as_posix())
+            folder = A.inside(pj.root, backup_dir)
+            folder.mkdir(parents=True, exist_ok=True)
+            backup = folder / f"{current.stem}_{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns()}{current.suffix}"
+            os.replace(current, backup)
+            moved.append({"key": task["key"], "backup": f"{backup_dir}/{backup.name}"})
+        for task in tasks:
+            submitted.clear(pj.root, task["output"])
+        A.select(pj, {t["key"]: True for t in tasks})
+    except Exception:
+        for row in reversed(moved):
+            undo_reroll(pj, row["key"], row["backup"])
+        raise
+    return moved
 
 
 def undo_reroll(pj, key: str, backup_rel: str) -> None:

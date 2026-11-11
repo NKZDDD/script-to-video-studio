@@ -41,6 +41,17 @@ function notice(text,error=false) {const e=$('#message'); e.hidden=false; e.clas
 function dialog(title,body) {$('#dialog').classList.remove('rv-job-dialog','rv-image-dialog');$('#dialog-close').textContent='关闭';$('#dialog-close').setAttribute('aria-label','关闭对话框');$('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;$('#dialog-body').scrollTop=0;$('#dialog-body').scrollLeft=0;S.job='';S.jobRequest++;S.editor=null;S.del=null;if(!$('#dialog').open)$('#dialog').showModal();}
 function closeDialog() {$('#dialog').close();S.job='';S.jobRequest++;S.editor=null;S.del=null;}
 const STATE_NAMES={pending:'待开始',queued:'排队中',running:'生成中',ok:'完成',skipped:'已有，跳过',failed:'失败',cancelled:'已取消',aborted:'已中止',interrupted:'中断'};
+const reviewPending=new Set();
+const rerollPending=new Set();
+const reviewToken=(root,key)=>JSON.stringify([root,key]);
+function reviewButton(t){
+ if(!t||(!t.done&&!t.rejected))return '';
+ return `<button type="button" class="rv-quality ${t.rejected?'is-rejected':''}" data-action="quality-review" data-key="${esc(t.key)}" aria-pressed="${!!t.rejected}" aria-label="${t.rejected?'取消不合格标记':'标记不合格'} ${esc(t.key)}" title="${t.rejected?'点击取消不合格标记':'人工标记不合格，便于筛选重抽'}" ${S.data.running?.[t.key]||reviewPending.has(reviewToken(S.root,t.key))?'disabled':''}>${t.rejected?'不合格 ×':'标记不合格'}</button>`;
+}
+function rerollSelection(){
+ const visible=new Set(S.visibleKeys);
+ return S.data.tasks.filter(t=>visible.has(t.key)&&t.selected&&t.done&&!S.data.running?.[t.key]);
+}
 function taskState(t) {
  if(!t)return {label:'元数据',cls:''};
  const run=S.data.running?.[t.key];
@@ -301,7 +312,7 @@ function production() {
  <div class="rv-panel"><div class="rv-row"><h3>本次服务商与并发</h3>${btn('填写 / 管理密钥','providers')}</div><div class="rv-service-head"><span>生产类型</span><span>服务商</span><span>模型</span><span>比例</span><span>清晰度 / 秒数</span><span>并发</span></div><div id="production-services"></div><p class="rv-caption">各行共享全局总上限与服务商上限；批内并发不能相加当作可用额度。设置变更只影响下次开始的批次。比例和视频的秒数都是直接传给服务商的参数，选「跟随任务」时用每条任务里写的值；下拉里是当前模型声明支持的档位。改了秒数，提示词仍是按原秒数写的。技术失败自动重试最多 ${esc(S.boot.retry)} 次，在 设置 → 并发与重试 里改。</p></div>
  <div id="jobs"></div>
  <div class="rv-toolbar"><select id="tree-mode" aria-label="树形分组">${[['family','按资源分类（父子）'],['type-episode','按资源类型 → 集'],['episode','按集 → 资源类型'],['disk','按磁盘目录']].map(([v,n])=>option(v,n,S.treeMode)).join('')}</select><label class="rv-search"><input id="asset-search" type="search" aria-label="搜索资源" placeholder="搜索人物、场景、任务 ID、文件名" value="${esc(S.filters.asset||'')}"></label><select id="asset-status" aria-label="资源状态">${choices(['全部状态','待生产','已完成','失败','已提交待取回','选择有阻塞'],S.filters.assetStatus||'全部状态')}</select><select id="asset-type" aria-label="资源类型">${option('','全部类型',S.filters.assetType||'')}${Object.entries(cats).map(([k,v])=>option(k,v,S.filters.assetType)).join('')}</select></div>
- <div class="rv-row rv-selection"><span id="selection-count"></span><div class="rv-actions">${btn('选中当前结果','select-visible')}${btn('取消当前结果','clear-visible')}${btn('全项目全选','select-all')}${btn('补选依赖','dependencies')}${btn('批量删除已选产物…','production-delete')}${btn('批量放弃已选待取回','drop-submitted-batch')}</div></div><div id="dependency-alert"></div>
+  <div class="rv-row rv-selection"><span id="selection-count"></span><label class="rv-quality-filter"><input type="checkbox" id="asset-rejected" ${S.filters.rejected?'checked':''}>只看不合格</label><div class="rv-actions">${btn('选中当前结果','select-visible')}${btn('取消当前结果','clear-visible')}${btn('批量重抽当前已选…','reroll-selected','disabled')}${btn('全项目全选','select-all')}${btn('补选依赖','dependencies')}${btn('批量删除已选产物…','production-delete')}${btn('批量放弃已选待取回','drop-submitted-batch')}</div></div><div id="dependency-alert"></div>
  <div class="rv-production-grid"><div class="rv-panel rv-tree-panel"><div id="resource-tree" role="region" aria-label="生产资源列表" tabindex="0"></div></div><aside class="rv-panel rv-detail" id="resource-detail" aria-label="资源详情" tabindex="0"></aside></div>`;
  renderServices();renderPublication();renderTree();renderDetail();renderJobs();renderPlan();
 }
@@ -361,6 +372,7 @@ function matchedResources() {
  return S.data.resources.filter(r=>{const t=tasks.get(r.task_key),q=(S.filters.asset||'').toLowerCase();
  if(!`${r.name} ${r.id} ${t?.key||''} ${t?.output||''}`.toLowerCase().includes(q))return false;
  if(S.filters.assetType&&t?.kind!==S.filters.assetType)return false;
+  if(S.filters.rejected&&!t?.rejected)return false;
  return !S.filters.assetStatus||S.filters.assetStatus==='全部状态'||(S.filters.assetStatus==='已完成'&&t?.done)||(S.filters.assetStatus==='待生产'&&t&&!t.done)||(S.filters.assetStatus==='失败'&&bad.has(t?.key))||(S.filters.assetStatus==='已提交待取回'&&t&&!t.done&&t.submitted)||(S.filters.assetStatus==='选择有阻塞'&&t?.missing_selection.length);
  });
 }
@@ -368,7 +380,7 @@ function renderTree() {
  const rs=matchedResources(),tasks=new Map(S.data.tasks.map(t=>[t.key,t])),all=new Map(S.data.resources.map(r=>[r.id,r]));
  const rank=Object.keys(S.boot.semantics),cmpType=(a,b)=>(rank.indexOf(a)+1||99)-(rank.indexOf(b)+1||99);
  S.visibleKeys=rs.map(r=>r.task_key).filter(Boolean);S.groupKeys={};let gi=0;
- const leaf = r => {const t=tasks.get(r.task_key);return `<div class="rv-leaf ${S.detail===r.id?'active':''}">${t?`<input type="checkbox" data-key="${esc(t.key)}" aria-label="选择 ${esc(r.name)}" ${t.selected?'checked':''}>`:'<span>♪</span>'}<button class="rv-leaf-name" data-action="detail" data-id="${esc(r.id)}"><strong>${esc(r.name)}</strong><small>${esc(r.id)}</small></button>${(st=>`<span class="rv-badge ${st.cls}">${esc(st.label)}</span>`)(taskState(t))}</div>`;};
+ const leaf = r => {const t=tasks.get(r.task_key);return `<div class="rv-leaf ${S.detail===r.id?'active':''}">${t?`<input type="checkbox" data-key="${esc(t.key)}" aria-label="选择 ${esc(r.name)}" ${t.selected?'checked':''}>`:'<span>♪</span>'}<button class="rv-leaf-name" data-action="detail" data-id="${esc(r.id)}"><strong>${esc(r.name)}</strong><small>${esc(r.id)}</small></button><div class="rv-leaf-status">${reviewButton(t)}${(st=>`<span class="rv-badge ${st.cls}">${esc(st.label)}</span>`)(taskState(t))}</div></div>`;};
  const folder = (name,key,children,resources) => {const id='g'+gi++;const keys=[...new Set(resources.map(r=>r.task_key).filter(Boolean))];S.groupKeys[id]=keys;const selected=keys.filter(k=>tasks.get(k)?.selected).length,done=keys.filter(k=>tasks.get(k)?.done).length,state=JSON.stringify([S.root,S.treeMode,S.filters.asset||'',key]),open=S.folders.get(state)??!!S.filters.asset;return `<details class="rv-folder" data-folder="${esc(key)}" ${open?'open':''} data-folder-state="${esc(state)}"><summary data-folder-toggle><input type="checkbox" data-group="${id}" aria-label="选择 ${esc(name)} 当前结果" ${keys.length&&selected===keys.length?'checked':''} ${!keys.length?'disabled':''} data-partial="${selected>0&&selected<keys.length}"><strong>${esc(name)}</strong><small title="已完成几条 · 勾选了几条（都是这一组共几条里的）">已完成 ${done}/${keys.length} · 选中 ${selected}/${keys.length}</small></summary><div class="rv-folderbody">${children}</div></details>`;};
  let html='';
  if(S.treeMode==='family') {
@@ -396,6 +408,8 @@ function renderTree() {
 
  const selected=S.data.tasks.filter(t=>t.selected),missing=selected.filter(t=>t.missing_selection.length&&!t.done);
  $('#selection-count').textContent=`全项目选中 ${selected.length}/${S.data.tasks.length} 项 · 当前结果 ${S.visibleKeys.length} 项${selectionStates.has(S.root)?' · 正在保存勾选…':''}`;
+ const reroll=$('[data-action="reroll-selected"]'),count=rerollSelection().length;
+ reroll.disabled=!count||rerollPending.has(S.root);reroll.textContent=`批量重抽当前已选${count?'（'+count+'）':''}…`;
  $('#plan-summary').textContent=`${selected.filter(t=>!t.done).length} 项待生产 · ${selected.filter(t=>t.done).length} 项可复用`;
  $('#dependency-alert').innerHTML=missing.length?`<div class="rv-notice is-error">${missing.length} 项缺少已勾选的上游，生产前会阻止提交。点“补选依赖”可以补齐。</div>`:'';
 }
@@ -403,7 +417,7 @@ function renderDetail() {
  const r=S.data.resources.find(r=>r.id===S.detail);if(!r){updateHTML($('#resource-detail'),'<h3>资源详情</h3><p>点选树中的资源，查看来源、参考图、提示词和输出位置。</p>');return;}
  const t=S.data.tasks.find(t=>t.key===r.task_key);
  const detail=$('#resource-detail'),scroll=detail.scrollTop,link=linker(S.data.tasks.map(x=>x.key)),run=t&&S.data.running?.[t.key],st=taskState(t);
- if(updateHTML(detail,`<h3>${esc(r.name)}</h3><p class="rv-caption">${esc(r.id)}</p><dl><dt>分类</dt><dd>${esc(S.boot.semantics[r.semantic]||r.semantic)}</dd><dt>使用范围</dt><dd>${esc(r.episodes.join('、')||'全剧共享')}</dd></dl>${t?`<dl><dt>状态</dt><dd><span class="rv-badge ${st.cls}">${esc(st.label)}</span>${run?.msg?` ${link(run.msg)}`:''}</dd><dt>输出</dt><dd><code>${esc(t.output)}</code></dd><dt>参数</dt><dd>${esc(JSON.stringify(t.params))}</dd><dt>依赖</dt><dd>${t.dependencies.length?link(t.dependencies.join('、')):'无'}</dd></dl>${t.done?(t.kind==='video'?`<video controls preload="metadata" src="${esc(fileURL(t.output))}"></video>`:`<img loading="lazy" alt="${esc(r.name)}" src="${esc(fileURL(t.output))}">`)+fileLink(t.output,'查看原文件'):''}<div class="rv-actions">${btn('查看 / 编辑提示词','prompt',`data-key="${esc(t.key)}"`)}${btn('交给 Agent 修订','revision',`data-key="${esc(t.key)}"`)}${t.done?btn(t.kind==='video'?'重新抽卡':'图片重抽','reroll',`data-key="${esc(t.key)}"`):''}${t.done||t.exists?btn('删除产物…','delete',`data-key="${esc(t.key)}"`):''}</div><h4>参考图（上传顺序）</h4>${refCards(t)}${t.kind==='video'?videoInputCards(t)+audioCards(t):''}${t.kind!=='video'?`<div class="rv-file-field"><span>手动放图</span>${fileButton('manual-file','选择图片…','image/png,image/jpeg,image/webp',`data-key="${esc(t.key)}" data-kind="${esc(t.kind)}"`)}<small>空位置可补图；已有图片可重新抽卡；修改材料内容请发起新版本修订。</small></div>`:''}${t.submitted?`<div class="rv-notice">已在「${esc(providerName(t.submitted.provider))}」提交任务 <code>${esc(t.submitted.task_id)}</code>（${esc(t.submitted.submitted_at)}），结果还没取回。下次生产只按此任务 ID 取回；修改参数不会重新生成。<div class="rv-actions">${btn('放弃这个任务，下次重新提交','drop-submitted',`data-key="${esc(t.key)}"`)}</div><small>查询或下载异常仍保留此 ID；服务商明确返回失败时自动解除，显示失败，下次生产提交新任务。需要提前重新生成时可手动放弃；新任务将重新计费。</small></div>`:''}${S.data.failures.filter(f=>f.target===t.key).map(f=>`<p class="rv-notice is-error">${esc(f.raw||f.title)}</p>`).join('')}`:'<p>声音身份与连续性元数据，无独立收费任务。</p>'}`))detail.scrollTop=scroll;
+ if(updateHTML(detail,`<h3>${esc(r.name)}</h3><p class="rv-caption">${esc(r.id)}</p><dl><dt>分类</dt><dd>${esc(S.boot.semantics[r.semantic]||r.semantic)}</dd><dt>使用范围</dt><dd>${esc(r.episodes.join('、')||'全剧共享')}</dd></dl>${t?`<dl><dt>状态</dt><dd><span class="rv-badge ${st.cls}">${esc(st.label)}</span>${run?.msg?` ${link(run.msg)}`:''}</dd><dt>输出</dt><dd><code>${esc(t.output)}</code></dd><dt>参数</dt><dd>${esc(JSON.stringify(t.params))}</dd><dt>依赖</dt><dd>${t.dependencies.length?link(t.dependencies.join('、')):'无'}</dd></dl>${t.done?(t.kind==='video'?`<video controls preload="metadata" src="${esc(fileURL(t.output))}"></video>`:`<img loading="lazy" alt="${esc(r.name)}" src="${esc(fileURL(t.output))}">`)+fileLink(t.output,'查看原文件'):''}<div class="rv-actions">${reviewButton(t)}${btn('查看 / 编辑提示词','prompt',`data-key="${esc(t.key)}"`)}${btn('交给 Agent 修订','revision',`data-key="${esc(t.key)}"`)}${t.done?btn(t.kind==='video'?'重新抽卡':'图片重抽','reroll',`data-key="${esc(t.key)}"`):''}${t.done||t.exists?btn('删除产物…','delete',`data-key="${esc(t.key)}"`):''}</div><h4>参考图（上传顺序）</h4>${refCards(t)}${t.kind==='video'?videoInputCards(t)+audioCards(t):''}${t.kind!=='video'?`<div class="rv-file-field"><span>手动放图</span>${fileButton('manual-file','选择图片…','image/png,image/jpeg,image/webp',`data-key="${esc(t.key)}" data-kind="${esc(t.kind)}"`)}<small>空位置可补图；已有图片可重新抽卡；修改材料内容请发起新版本修订。</small></div>`:''}${t.submitted?`<div class="rv-notice">已在「${esc(providerName(t.submitted.provider))}」提交任务 <code>${esc(t.submitted.task_id)}</code>（${esc(t.submitted.submitted_at)}），结果还没取回。下次生产只按此任务 ID 取回；修改参数不会重新生成。<div class="rv-actions">${btn('放弃这个任务，下次重新提交','drop-submitted',`data-key="${esc(t.key)}"`)}</div><small>查询或下载异常仍保留此 ID；服务商明确返回失败时自动解除，显示失败，下次生产提交新任务。需要提前重新生成时可手动放弃；新任务将重新计费。</small></div>`:''}${S.data.failures.filter(f=>f.target===t.key).map(f=>`<p class="rv-notice is-error">${esc(f.raw||f.title)}</p>`).join('')}`:'<p>声音身份与连续性元数据，无独立收费任务。</p>'}`))detail.scrollTop=scroll;
 }
 function refCards(t) {
  const refs=[...(t.handoff_refs||t.storyboard_refs||[]),...(t.reference_images||[])];
@@ -743,6 +757,24 @@ const actions={
  'asm-insert':()=>{const x=S.asm.extras.find(x=>x.rel===$('#asm-extra')?.value);if(!x)throw Error('先选一个要插入的视频');S.asm.rows.push({rel:x.rel,key:x.name,task:false,ok:true,include:true});renderAssemble();},
  'asm-fit':e=>{S.asm.fit=e.target.checked;},
  'assemble-run':async()=>{const items=S.asm.rows.filter(r=>r.include&&r.ok).map(r=>r.rel);if(!items.length)throw Error('清单里至少勾选一段有效视频');let fit=!!S.asm.fit;if(!fit){const sp=await post('assemble/specs',{episodes:S.asm.chosen,items});const bad=sp.episodes||[];if(bad.length){const why=bad.map(x=>`${x.episode||'未指定集'}有 ${x.mismatch} 段和基准 ${x.base} 的规格（分辨率/编码）不一致`).join('；');if(!confirm(`检测到分段画面规格不一致：${why}。\n\n点「确定」统一缩放到各集基准规格后合成（不一致的分段会重编码，画质略降）；点「取消」先不合成，可改清单或先导出成同一规格再试。`))return;fit=true;S.asm.fit=true;}}const d=await post('assemble',{episodes:S.asm.chosen,items,fit_mismatch:fit});S.watchJobs.add(d.job_id);closeDialog();await loadProject(S.root,false);if(S.page==='production')renderJobs();notice(`已在后台开始合成 ${d.episodes.length} 集、${d.count} 段，可以接着做别的事。进度和成片链接在生产页的批次列表或右上角「任务总览」里看，每合完一集就能打开那一集；中途可以停止。`);},
+ 'quality-review':async e=>{
+  const root=S.root,t=S.data.tasks.find(t=>t.key===e.dataset.key),token=reviewToken(root,e.dataset.key);
+  if(!t||reviewPending.has(token))return;
+  reviewPending.add(token);renderTree();renderDetail();
+  try{const d=await api('quality-review',{root,key:t.key,rejected:!t.rejected});if(S.root===root){S.request++;const current=S.data.tasks.find(row=>row.key===t.key);if(current)current.rejected=d.rejected;}}
+  finally{reviewPending.delete(token);if(S.root===root&&S.page==='production'){renderTree();renderDetail();}}
+ },
+ 'reroll-selected':async()=>{
+  const root=S.root,keys=rerollSelection().map(t=>t.key);
+  if(rerollPending.has(root))return;
+  if(!keys.length)throw Error('请勾选当前筛选中的已完成任务；正在生成的任务不能重抽');
+  if(!confirm(`将重抽当前筛选中勾选的 ${keys.length} 项，可能重新计费：\n${keys.slice(0,10).join('\n')}${keys.length>10?'\n…另 '+(keys.length-10)+' 项':''}\n\n原产物先备份，使用当前提示词、参考图和生产设置。筛选隐藏项和未选的下游任务不会重做。不合格标记保留，请查看新产物后手动取消。继续吗？`))return;
+  rerollPending.add(root);
+  try{await selectionQueue;if(S.root!==root)return;
+   const d=await api('reroll',{root,keys});invalidatePlan();if(S.root===root)await loadProject();
+   notice(`已备份 ${d.items.length} 项原产物并启动重抽，进度看生产批次的「任务明细」。`);
+  }finally{rerollPending.delete(root);if(S.root===root&&S.page==='production')renderTree();}
+ },
  'reroll':async e=>{const t=S.data.tasks.find(t=>t.key===e.dataset.key);if(!t)throw Error('任务不存在，请刷新');const video=t.kind==='video';if(!confirm(`将备份当前${video?'视频':'图片'}，使用当前提示词、参考图和生产设置重新生成，可能重新计费。${video?'':'原图保存在原目录的 _抽卡备份/；已生成的下游图片和视频保留，不会自动重做。'}继续吗？`))return;const root=S.root;const d=await api('reroll',{root,key:t.key});invalidatePlan();if(S.root===root)await loadProject();notice(`已把原产物移到 ${d.backup}，已开始重新生成，进度看生产批次的「任务明细」。`);},
  'import':()=>dialog('旧材料导入',`<p>仅影响当前旧项目，Agent 项目使用自动发布。</p><textarea id="import-text" rows="14" placeholder="粘贴完整材料"></textarea>${btn('导入旧材料','import-run','',true)}`),
  'import-run':async()=>{const d=await post('import',{text:$('#import-text').value});if(d.ok===false)throw Error(d.msg||JSON.stringify(d.issues));closeDialog();await loadProject();notice('已导入旧材料。');}
@@ -773,6 +805,7 @@ document.addEventListener('change',safe(async e=>{const el=e.target;
  const filters={'project-status':'status','project-type':'type','project-sort':'sort','asset-status':'assetStatus','asset-type':'assetType'};
  if(filters[el.id]){S.filters[filters[el.id]]=el.value;el.id.startsWith('project')?projectList():renderTree();return;}
  if(el.id==='tree-mode'){S.treeMode=el.value;renderTree();return;}
+ if(el.id==='asset-rejected'){S.filters.rejected=el.checked;renderTree();return;}
  if(el.dataset.key&&el.type==='checkbox'){await setSelection([el.dataset.key],el.checked);return;}
  if(el.dataset.group){await setSelection(S.groupKeys[el.dataset.group],el.checked);return;}
  if(el.id==='provider-picker'){S.provider=el.value;providerForm();return;}

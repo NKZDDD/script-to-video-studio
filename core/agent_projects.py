@@ -469,6 +469,28 @@ def select(pj: Project, changes: dict):
         return {key: state[key] for key in valid}
 
 
+def set_quality_review(pj: Project, key: str, rejected: bool) -> dict:
+    """Manual review is separate from generation status and survives rerolls."""
+    if not isinstance(key, str) or not isinstance(rejected, bool):
+        raise ValueError("不合格标记格式不正确，请刷新后重试")
+    with LOCK:
+        task = next((t for t in task_rows(pj.tasks(), legacy=True) if t["key"] == key), None)
+        if task is None:
+            raise ValueError("任务不存在，请刷新后重试")
+        if rejected and not probe.have_output(str(inside(pj.root, task["output"]))):
+            raise ValueError("只能对已完成的任务标记不合格")
+        path = pj.p("07_检查与记录", "quality-reviews.json")
+        saved = read_json(path, {}) or {}
+        reviews = dict(saved)
+        if rejected:
+            reviews[key] = True
+        else:
+            reviews.pop(key, None)
+        if reviews != saved:
+            write_json(path, reviews)
+        return {"ok": True, "key": key, "rejected": rejected}
+
+
 def update_reference_contract(pj: Project) -> None:
     """Scope current guidance while preserving locked skills and historical material."""
     if pj.meta().get("workflow") != "agent":
@@ -534,10 +556,12 @@ def view(pj: Project) -> dict:
     rows = [video_inputs.overlay(pj, audio_refs.overlay(pj, t)) if t['kind'] == 'video' else t
             for t in task_rows(plan, legacy=True)]
     chosen = selections(pj, rows)
+    reviews = read_json(pj.p("07_检查与记录", "quality-reviews.json"), {}) or {}
     by_output = {t["output"]: t["key"] for t in rows}
     waiting = submitted.pending(pj.root)
     for t in rows:
         t["selected"] = chosen.get(t["key"], True)
+        t["rejected"] = reviews.get(t["key"]) is True
         t["done"] = probe.have_output(str(inside(pj.root, t["output"])))
         rec = None if t["done"] else waiting.get(t["output"])
         t["submitted"] = {k: rec.get(k, "") for k in ("task_id", "provider", "submitted_at")} if rec else None

@@ -230,6 +230,12 @@ def post(app, path, body):
     if path == "/api/agent/selections":
         pj = project(body.get("root"), cfg)
         return {"ok": True, "selections": A.select(pj, body.get("changes") or {})}
+    if path == "/api/agent/quality-review":
+        pj = project(body.get("root"), cfg)
+        with LOCK:
+            if isinstance(body.get("key"), str) and body["key"] in R.busy(app.JOBS, pj.root):
+                raise ValueError("这一项正在生成，等它结束再标记")
+            return A.set_quality_review(pj, body.get("key"), body.get("rejected"))
     caps = app.caps_of(cfg)
     if path == '/api/agent/paths/browse':
         from core.workspace_paths import browse
@@ -477,23 +483,30 @@ def post(app, path, body):
             raise ValueError("上传的文件内容损坏，请重新选择")
         return assemble.save_insert(pj, str(body.get("filename") or ""), raw)
     if path == "/api/agent/reroll":
-        key = str(body.get("key") or "")
-        if key in R.busy(app.JOBS, pj.root):
-            raise ValueError("这一项正在生成，等它结束再重新抽卡")
-        if pj.meta().get("archived"):
-            raise ValueError("请先恢复归档项目")
-        moved = assemble.reroll(pj, key)
-        try:
-            started = R.start(pj, cfg, caps, app.resolve_provider_cfg, app.JOBS, [key],
-                              llm_factory=llm_factory(app, cfg))
-        except Exception:
-            assemble.undo_reroll(pj, key, moved["backup"])
-            raise
-        if not started.get("ok") or not started.get("job_id"):
-            assemble.undo_reroll(pj, key, moved["backup"])
-            reasons = "；".join(b["reason"] for b in started.get("blocked") or []) or started.get("message", "")
-            raise ValueError("没有开始重新生成，原产物已放回原处：" + reasons)
-        return dict(moved, job_id=started["job_id"])
+        keys = body.get("keys") if "keys" in body else [str(body.get("key") or "")]
+        if not isinstance(keys, list) or not keys or any(not isinstance(k, str) or not k for k in keys):
+            raise ValueError("请勾选需要重新抽卡的已完成任务")
+        keys = list(dict.fromkeys(keys))
+        with LOCK:
+            if set(keys) & R.busy(app.JOBS, pj.root).keys():
+                raise ValueError("所选任务正在生成，等它结束再重新抽卡")
+            if pj.meta().get("archived"):
+                raise ValueError("请先恢复归档项目")
+            previous = A.selections(pj, A.task_rows(pj.tasks(), legacy=True))
+            moved = assemble.reroll_many(pj, keys)
+            try:
+                started = R.start(pj, cfg, caps, app.resolve_provider_cfg, app.JOBS, keys,
+                                  llm_factory=llm_factory(app, cfg))
+                if not started.get("ok") or not started.get("job_id"):
+                    reasons = "；".join(b["reason"] for b in started.get("blocked") or []) or started.get("message", "")
+                    raise ValueError("没有开始重新生成，原产物已放回原处：" + reasons)
+            except Exception:
+                for row in reversed(moved):
+                    assemble.undo_reroll(pj, row["key"], row["backup"])
+                A.select(pj, {key: previous[key] for key in keys})
+                raise
+            return {"ok": True, "job_id": started["job_id"], "items": moved,
+                    **({"backup": moved[0]["backup"]} if "keys" not in body else {})}
     if path == '/api/agent/audio/upload':
         try:
             raw = base64.b64decode(body.get('content_b64') or '', validate=True)
