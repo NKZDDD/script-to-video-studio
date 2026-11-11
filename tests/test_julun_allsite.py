@@ -13,7 +13,7 @@ DOCUMENT_MODELS = json.loads((Path(__file__).parent / 'fixtures/julun_20261019_m
 
 
 def test_every_document_model_is_registered_and_has_options():
-    assert set(DOCUMENT_MODELS) == set(J.CURRENT_SPEC)
+    assert set(DOCUMENT_MODELS) <= set(J.CURRENT_SPEC)
     cap = J.JulunProvider().capabilities()['video']
     assert set(DOCUMENT_MODELS) <= set(cap['models'])
     assert set(DOCUMENT_MODELS) <= set(cap['model_options'])

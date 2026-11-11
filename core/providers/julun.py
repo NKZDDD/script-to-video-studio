@@ -79,7 +79,7 @@ try:
 except ImportError:
     submitted = None
 
-PATCH_VERSION = "20261019.1"
+PATCH_VERSION = "20261111.1"
 Q10_MODEL = "Q10-SD2.5 全参"
 MX_MODEL = "SD2.5720MX"
 RUNNING_STATES = getattr(_api, "RUNNING_STATES", (
@@ -240,6 +240,12 @@ for _m in ("SD2.5-JL", "SDFAST-JL", "SDMINI-JL"):
     CURRENT_SPEC[_m] = ("standard", (5, 30, [5, 10, 15, 30]), [], [], 9, None, None, "1–9 张参考图，5/10/15/30 秒")
 for _m in ("seedance-2.0-fastJL", "seedance-2.0-miniJL", "seedance-2.0JL"):
     CURRENT_SPEC[_m] = ("standard", (4, 15), ["720p"], ["9:16"], None, None, None, "固定竖屏；支持图/视频/音频，数量未公布")
+# 2026-11-11 /api/pricing 的精确公开 ID；仍使用全站标准视频接口。
+# 规格说明没有列举比例，继续透传用户比例，不从相似型号猜测限制。
+for _res in ("480p", "720p"):
+    CURRENT_SPEC["seedance-2.5-2全参-" + _res] = (
+        "standard", (4, 30), [_res], [], 30, 10, 10,
+        "全参：支持视频编辑；最多30图/10视频/10音频。公开时长4–30秒仅作选项提示，实际提交不截断。")
 SPEC.update(CURRENT_SPEC)
 
 # 2026-09-14 实拉 `/v1/models` 确认**已经下线**的（选中就是 404）。
@@ -598,7 +604,7 @@ class JulunProvider(Provider):
                               "ratios": s[3], "max_images": s[4], "max_videos": s[5],
                               "max_audios": s[6], "note": s[7]}
                           for m, s in SPEC.items()},
-                "notes": "2026-10-19 全站视频文档：新型号使用标准接口，旧型号保留专用格式。"
+                "notes": "2026-10-19 全站视频文档；2026-11-11 补齐 Seedance 2.5 全参型号。新型号使用标准接口，旧型号保留专用格式。"
                          "每个模型的时长、比例、素材上限"
                          "都不一样，见 specs —— 本类在**提交前**校验，超了当场报，"
                          "不让排队时间白花。参考素材必须公网可访问（可用 upload_asset() "

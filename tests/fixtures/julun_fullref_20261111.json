@@ -1,0 +1,20 @@
+{
+  "source": "https://julun.cc/api/pricing",
+  "checked_at": "2026-11-11",
+  "models": [
+    {
+      "model_name": "seedance-2.5-2全参-720p",
+      "description": "Seedance 2.5 全参 · 720p · 4-30秒 · 支持视频编辑 · 最多30图/10视频/10音频 · 0.3元/秒",
+      "supported_endpoint_types": [
+        "openai-video"
+      ]
+    },
+    {
+      "model_name": "seedance-2.5-2全参-480p",
+      "description": "Seedance 2.5 全参 · 480p · 4-30秒 · 支持视频编辑 · 最多30图/10视频/10音频 · 0.2元/秒",
+      "supported_endpoint_types": [
+        "openai-video"
+      ]
+    }
+  ]
+}
