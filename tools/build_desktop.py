@@ -113,7 +113,7 @@ out = COLLECT(gui, cli, a.binaries, a.datas, name='Respect-Studio')
                "url": "https://login.respect.chat/downloads/" + output.name,
                "sha256": checksum, "bytes": output.stat().st_size,
                "build_sha256": build_hash, "mandatory": False,
-               "notes": "模型选择直接展示服务商成功率卡片：完整模型名、绿灯和绿色分段条、平均耗时、样本与统计窗口。仅展示当前账号可用模型，保留完整模型后缀；暂无数据、实际 0% 和旧数据分别标明。统计读取在后台进行，不阻塞生产。配套账号服务 1.13.1 的 Key 库按保存的 Key 拉取或绑定模型，避免混入服务商其他模型。保留配置、项目和产物，本次不要求强制升级。"}
+               "notes": "生产页新增人工不合格标记，可取消并使用只看不合格筛选；支持批量重抽当前筛选内勾选的已完成任务。原产物先备份，整批沿用依赖和并发调度，准备或启动失败时恢复原产物；重抽后保留人工标记，复核满意后自行取消。保留配置、项目和产物，推荐更新，不要求强制升级。巨轮全参型号规则另见配套服务商适配包 2026.11.11.1，需在后台发布并刷新配置。"}
     (build / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding="utf-8")
     output.with_suffix(".exe.sha256").write_text(checksum + "  " + output.name + "\n", encoding="ascii")
     print(json.dumps(release, ensure_ascii=False))
