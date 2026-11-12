@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""LF LensForge（lensforge.tsxzz.com）。
+"""LF MirForge（mirforgeai.com，原 LensForge）。
 
-开放 API 文档：`https://lensforge.tsxzz.com/lensforge-open-api.md`（站点 /api-docs 可下载）。
+开放 API 文档：`https://mirforgeai.com/lensforge-open-api.md`（站点 /api-docs 可下载）。
 
 一把 `lf_live_` 密钥同时走两套接口：
 
@@ -41,7 +41,7 @@ IMAGE_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5",
 IMAGE_RESOLUTIONS = ["1k", "2k", "4k"]
 IMAGE_SIZES = ["1024x1536", "1024x1024", "1536x1024", "2048x2048", "3840x2160"]
 
-# 目录里的方案（2026-11-01 实测）。名称就是前端下拉框的值，创建时换成 id。
+# 目录里的方案（2026-11-12 实测）。名称就是前端下拉框的值，创建时换成 id。
 # 名字带「测试」的三条是平台自己标注「个人别使用」的试跑通道，不放进下拉。
 _VIDEO_OPTIONS = {
     "渠道5-seedance2.0": {
@@ -49,15 +49,24 @@ _VIDEO_OPTIONS = {
         "resolutions": ["480p", "720p"],
         "max_refs": 9, "max_audio_refs": 3, "max_video_refs": 0},
     "渠道5-seedance2.5 满血": {
-        "durations": list(range(5, 31)), "ratios": VIDEO_RATIOS,
+        "durations": [n for n in range(5, 31) if n != 12], "ratios": VIDEO_RATIOS,
         "resolutions": ["480p", "720p"],
         "max_refs": 30, "max_audio_refs": 10, "max_video_refs": 0},
+    "渠道2-seedance2.5-480": {
+        "durations": [n for n in range(4, 31) if n != 12], "ratios": VIDEO_RATIOS,
+        "resolutions": ["480p"],
+        "max_refs": 30, "max_audio_refs": 10, "max_video_refs": 0},
+    "渠道2-seedance2.5-720": {
+        "durations": [n for n in range(4, 31) if n != 12], "ratios": VIDEO_RATIOS,
+        "resolutions": ["720p"],
+        "max_refs": 30, "max_audio_refs": 10, "max_video_refs": 0},
+    # 老账号仍可能返回此方案；保留协议能力，但不放进当前默认模型清单。
     "渠道3-seedance2.0（支持视频参考）": {
         "durations": list(range(5, 16)), "ratios": VIDEO_RATIOS,
         "resolutions": ["720p"],
         "max_refs": 9, "max_audio_refs": 3, "max_video_refs": 3},
 }
-VIDEO_MODELS = list(_VIDEO_OPTIONS)
+VIDEO_MODELS = [name for name in _VIDEO_OPTIONS if not name.startswith("渠道3-")]
 
 IMAGE_MODELS = ["gpt-image-2"]
 _IMAGE_OPTIONS = {
@@ -65,6 +74,33 @@ _IMAGE_OPTIONS = {
 }
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+
+
+def _reference_limit(offering: dict, field: str, fallback: int) -> int:
+    # 0 是服务商明确关闭参考能力，不能用 `or` 回退到旧快照的非零上限。
+    value = offering.get(field)
+    return int(fallback if value is None else value)
+
+
+def _catalog_schema(offering: dict, media: str) -> dict:
+    """使用已有客户端的 capability_schema 通道同步逐方案能力。"""
+    schema = {"aspect_ratios": list(VIDEO_RATIOS if media == "video" else IMAGE_RATIOS)}
+    if media == "video":
+        for source, target in (("videoDurations", "durations"),
+                               ("videoResolutions", "resolutions")):
+            if isinstance(offering.get(source), list) and offering[source]:
+                schema[target] = list(offering[source])
+        for source, target in (("maxReferenceImages", "max_reference_images"),
+                               ("maxReferenceVideos", "max_reference_videos"),
+                               ("maxReferenceAudios", "max_reference_audios")):
+            if type(offering.get(source)) is int and offering[source] >= 0:
+                schema[target] = offering[source]
+    else:
+        schema.update(resolutions=list(IMAGE_RESOLUTIONS),
+                      max_reference_images=min(6, _reference_limit(offering, "maxReferenceImages", 6)))
+    if type(offering.get("promptMaxLength")) is int and offering["promptMaxLength"] > 0:
+        schema["max_prompt_chars"] = offering["promptMaxLength"]
+    return schema
 
 
 def _remote(ref: str) -> bool:
@@ -138,9 +174,12 @@ def _measured_seconds(url: str) -> float:
 
 class LensForgeProvider(Provider):
     id = "lensforge"
-    name = "LF lensforge.tsxzz.com"
-    aliases = ("lf", "LF", "lensforge")
-    default_base_url = "https://lensforge.tsxzz.com"
+    name = "LF MirForge mirforgeai.com"
+    aliases = ("lf", "LF", "lensforge", "mirforge")
+    default_base_url = "https://mirforgeai.com"
+    monitor = {"path": "/api/v1/client/catalog/offerings", "kind": "models",
+               "result_path": "items", "auth": "bearer", "key_fields": ["api_key"]}
+    refresh_bound_capabilities = True
     supports = ("image", "video")
     # 本机参考图先上传换 url；配了对象存储时解析器会直接给公网链接，原样可用。
     ref_mode = "bytes"
@@ -148,6 +187,7 @@ class LensForgeProvider(Provider):
     def __init__(self, api_key: str = "", base_url: str = "", proxy: str = "", timeout: int = 900):
         super().__init__(api_key, base_url, proxy, timeout)
         self._offers: Optional[list] = None
+        self._offers_identity = None
 
     def capabilities(self) -> dict:
         return {
@@ -189,11 +229,18 @@ class LensForgeProvider(Provider):
 
     # -- 目录与模型 --------------------------------------------------------
     def _catalog(self) -> list:
+        identity = (self.session.base_url, self.session.api_key)
+        if self._offers_identity is not None and self._offers_identity != identity:
+            self._offers = None
         if self._offers is None:
             data = self.session.request("GET", "/api/v1/client/catalog/offerings",
                                         retries=2, timeout=60)
             self._offers = list(data.get("items") or [])
+        self._offers_identity = identity
         return self._offers
+
+    def list_models(self) -> list:
+        return [row["id"] for row in self.catalog_rows()]
 
     def catalog_rows(self) -> list:
         """模型清单交给目录的**展示名**，不要用 offering id。
@@ -212,7 +259,8 @@ class LensForgeProvider(Provider):
                 name = str(item.get(label) or "").strip()
                 if not name or name == "无" or "测试" in name:
                     continue
-                rows.append({"id": name, "type": media, "display_name": name})
+                rows.append({"id": name, "type": media, "display_name": name,
+                             "capability_schema": _catalog_schema(item, media)})
         return rows
 
     def filter_catalog(self, rows) -> list:
@@ -222,6 +270,9 @@ class LensForgeProvider(Provider):
         但一直支持 `filter_catalog`。这里直接返回目录里的可读行，
         不理会传进来的 UUID —— 旧客户端导入适配包后也能正常显示名称。
         """
+        if rows and all(isinstance(row, dict) and "capability_schema" in row
+                        and row.get("type") in ("image", "video") for row in rows):
+            return rows  # 原生目录已规范化；保留不同 Key 的合并结果。
         return self.catalog_rows()
 
     def _offering(self, model: str, media: str) -> dict:
@@ -317,7 +368,7 @@ class LensForgeProvider(Provider):
         refs = list(task.refs or [])
         # 文档写死「生图参考素材最多 6 张」；目录里的 maxReferenceImages 是方案级上限，
         # 两者取小，避免发 7 张被上游直接拒掉。
-        maximum = min(6, int(offering.get("maxReferenceImages") or 6))
+        maximum = min(6, _reference_limit(offering, "maxReferenceImages", 6))
         if len(refs) > maximum:
             raise ApiError(f"LF 图片最多 {maximum} 张参考图，本任务有 {len(refs)} 张；"
                            "不能静默裁图，否则人物/风格绑定会丢失。", kind=TASK_FATAL)
@@ -394,7 +445,7 @@ class LensForgeProvider(Provider):
                            kind=TASK_FATAL)
 
         refs = list(task.refs or [])
-        maximum = int(offering.get("maxReferenceImages") or options.get("max_refs") or 30)
+        maximum = _reference_limit(offering, "maxReferenceImages", options.get("max_refs", 30))
         if len(refs) > maximum:
             raise ApiError(f"LF {model} 最多 {maximum} 张参考图，本任务有 {len(refs)} 张；"
                            "不能静默裁图，否则人物/场景绑定会丢失。", kind=TASK_FATAL)
@@ -406,10 +457,10 @@ class LensForgeProvider(Provider):
         audios = list(task.extra.get("audio_refs") or [])
         materials += self._media_refs(
             videos, list(task.extra.get("video_durations") or []), "video", "视频",
-            int(offering.get("maxReferenceVideos") or options.get("max_video_refs") or 0), log)
+            _reference_limit(offering, "maxReferenceVideos", options.get("max_video_refs", 0)), log)
         materials += self._media_refs(
             audios, list(task.extra.get("audio_durations") or []), "audio", "音频",
-            int(offering.get("maxReferenceAudios") or options.get("max_audio_refs") or 0), log)
+            _reference_limit(offering, "maxReferenceAudios", options.get("max_audio_refs", 0)), log)
 
         body: dict = {"kind": "video", "offeringId": offering["id"], "prompt": task.prompt,
                       "duration": seconds, "generateAudio": True, "materials": materials}

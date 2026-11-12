@@ -25,14 +25,14 @@ OFFERS = [
 ]
 
 
-def _provider(calls):
+def _provider(calls, offers=None):
     """目录与提交/轮询全部走桩，不联网。"""
     p = LensForgeProvider(api_key="test-key")
 
     def fake(method, path, **kwargs):
         calls.append((method, path, kwargs))
         if path.endswith("/catalog/offerings"):
-            return {"items": OFFERS}
+            return {"items": OFFERS if offers is None else offers}
         if path == "/v1/images/generations":
             return {"id": "img-1", "data": [{"url": "https://cdn.example/out.png"}]}
         if path == "/api/v1/client/tasks":
@@ -48,7 +48,7 @@ def _provider(calls):
 class LensForgeTests(unittest.TestCase):
     def test_registered_and_aliased(self):
         self.assertIn("lensforge", REGISTRY)
-        for alias in ("lf", "LF", "lensforge"):
+        for alias in ("lf", "LF", "lensforge", "mirforge"):
             self.assertEqual(resolve_id(alias), "lensforge")
 
     def test_capabilities_follow_live_catalog(self):
@@ -80,7 +80,7 @@ class LensForgeTests(unittest.TestCase):
         p = LensForgeProvider()
         p._offers = OFFERS
         cap = MC.apply_catalog(p.capabilities(), {"ok": True, "rows": p.catalog_rows()}, "测试")
-        self.assertEqual(cap["video"]["models"], VIDEO_MODELS)
+        self.assertEqual(cap["video"]["models"], [r["videoDisplayName"] for r in OFFERS if r["supportsVideo"]])
         self.assertEqual(cap["image"]["models"], IMAGE_MODELS)
         self.assertNotIn("off-20", cap["video"]["models"])
 
@@ -91,11 +91,12 @@ class LensForgeTests(unittest.TestCase):
         p._offers = OFFERS
         uuids = ["off-20", "off-30", "off-vref", "off-img"]
         rows = p.filter_catalog([{"id": u} for u in uuids])
-        self.assertEqual({r["id"] for r in rows}, set(VIDEO_MODELS) | set(IMAGE_MODELS))
+        expected_video = [r["videoDisplayName"] for r in OFFERS if r["supportsVideo"]]
+        self.assertEqual({r["id"] for r in rows}, set(expected_video) | set(IMAGE_MODELS))
         cap = MC.apply_catalog(p.capabilities(),
                                {"ok": True, "models": uuids, "rows": rows, "strict": True},
                                "测试")
-        self.assertEqual(cap["video"]["models"], VIDEO_MODELS)
+        self.assertEqual(cap["video"]["models"], expected_video)
         self.assertEqual(cap["image"]["models"], IMAGE_MODELS)
         self.assertFalse([m for m in cap["video"]["models"] if m in uuids])
 
