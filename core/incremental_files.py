@@ -1,8 +1,9 @@
-"""Read-only, per-project file snapshots, used exclusively by background views.
+"""Read-only, per-project file snapshots for views and fresh assembly preflight.
 
 Writers keep the store's existing transaction lock. Readers check file identities
 before/after reading and keep the last complete view on a concurrent replacement.
-No cache is used by production preflight or task execution.
+Assembly uses a new force=True reader per request; no previous view cache is used
+by production preflight or task execution.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar

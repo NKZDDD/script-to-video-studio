@@ -126,6 +126,7 @@ html{scroll-padding-top:calc(var(--studio-header-height,90px) + var(--studio-doc
 #studio-agent-prototype .rv-del-list{max-height:40vh;overflow:auto;padding-left:24px}
 #studio-agent-prototype .rv-del-list li{padding:6px 0;border-bottom:1px solid var(--rs-line)}
 #studio-agent-prototype .rv-del-list li.rv-off{opacity:.55}
+#studio-agent-prototype .rv-asm-controls{border:0;margin:0;padding:0;min-width:0}
 #studio-agent-prototype .rv-job-table th:nth-child(1){width:26%}#studio-agent-prototype .rv-job-table th:nth-child(2){width:12%}#studio-agent-prototype .rv-job-table th:nth-child(3){width:9%}
 #studio-agent-prototype td .rv-link{font-size:inherit;padding:0;text-align:left;overflow-wrap:anywhere}
 #studio-agent-prototype #bulk-body{margin-top:12px}

@@ -28,8 +28,8 @@ const select = (name,values,value) => `<select name="${name}">${choices(values,v
 const heading = (eye,title,note,actions='') => `<div class="rv-heading"><div><span class="rv-eyebrow">${esc(eye)}</span><h2>${title}</h2><p>${note}</p></div><div class="rv-actions">${actions}</div></div>`;
 const fileURL = rel => '/file?'+new URLSearchParams({root:S.root,rel});
 const fileLink = (rel,label) => `<a href="${esc(fileURL(rel))}" target="_blank" rel="noopener">${esc(label||rel)}</a>`;
-async function api(path, body) {
- const response = await fetch('/api/agent/'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function api(path, body, options={}) {
+ const response = await fetch('/api/agent/'+path, {...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),...options});
  const data = await response.json();
  if(data.login_required){window.StudioLogin.lock(data.error||'请重新登录',response.status===503);if(response.status===426)window.StudioUpdates.refresh();throw Error(data.error||'请重新登录');}
  if(!response.ok || data.error) throw Error(data.error||`请求失败 ${response.status}`);
@@ -38,8 +38,8 @@ async function api(path, body) {
 const get = (path,args={}) => api(path+'?'+new URLSearchParams(args));
 const post = (path,data={}) => api(path,{root:S.root,...data});
 function notice(text,error=false) {const e=$('#message'); e.hidden=false; e.className='rv-notice '+(error?'is-error':'');e.textContent=text;clearTimeout(notice.timer);notice.timer=setTimeout(()=>e.hidden=true,error?15000:6000);}
-function dialog(title,body) {$('#dialog').classList.remove('rv-job-dialog','rv-image-dialog');$('#dialog-close').textContent='关闭';$('#dialog-close').setAttribute('aria-label','关闭对话框');$('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;$('#dialog-body').scrollTop=0;$('#dialog-body').scrollLeft=0;S.job='';S.jobRequest++;S.editor=null;S.del=null;if(!$('#dialog').open)$('#dialog').showModal();}
-function closeDialog() {$('#dialog').close();S.job='';S.jobRequest++;S.editor=null;S.del=null;}
+function dialog(title,body) {cancelAssemble();$('#dialog').classList.remove('rv-job-dialog','rv-image-dialog');$('#dialog-close').textContent='关闭';$('#dialog-close').setAttribute('aria-label','关闭对话框');$('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;$('#dialog-body').scrollTop=0;$('#dialog-body').scrollLeft=0;S.job='';S.jobRequest++;S.editor=null;S.del=null;if(!$('#dialog').open)$('#dialog').showModal();}
+function closeDialog() {cancelAssemble();$('#dialog').close();S.job='';S.jobRequest++;S.editor=null;S.del=null;}
 const STATE_NAMES={pending:'待开始',queued:'排队中',running:'生成中',ok:'完成',skipped:'已有，跳过',failed:'失败',cancelled:'已取消',aborted:'已中止',interrupted:'中断'};
 const reviewPending=new Set();
 const rerollPending=new Set();
@@ -205,21 +205,81 @@ function remotePanel() {
  const r=S.remote?.root===S.root?S.remote:null;
  return `<div class="rv-panel"><div class="rv-row"><h3>Codex 不在这台机器上</h3><div class="rv-actions">${btn('导出交接包','handoff-export')}${fileButton('release-file','导入材料或发布包…','.jsonl,.zip','',false)}</div></div><p class="rv-caption">导出的压缩包里已经有剧本全文、生产材料契约、已有分析和完整技能。把这一个文件交给 Codex 即可，不用再另附剧本。交回的 .jsonl 按旧契约导入成任务；交回的发布 zip 仍按校验接收。</p>${r?`<div class="rv-notice ${r.error?'is-error':''}">${r.html}</div>`:''}</div>`;
 }
+const assemblySubmissions=new Set();
+function cancelAssemble(){if(S.asm)S.asm.controller?.abort();S.asm=null;}
+const currentAssemble=a=>S.asm===a&&$('#dialog').open;
+async function assembleRead(a,path,body,timeout=30000){
+ const controller=new AbortController();a.controller=controller;
+ let expired=false;
+ const timer=setTimeout(()=>{expired=true;controller.abort();},timeout);
+ try{return await api(path,body,{signal:controller.signal});}
+ catch(e){if(expired)throw Error('读取合成资料超时，请确认项目目录可访问后点“刷新清单”重试；也可以关闭窗口继续其他操作。');throw e;}
+ finally{clearTimeout(timer);if(a.controller===controller)a.controller=null;}
+}
 async function loadAssemble(keep=false) {
- const a=S.asm;
- const d=a.chosen.length?await get('assemble-plan',{root:a.root,episodes:a.chosen.join(',')}):{rows:[],extras:a.extras};
- if(S.asm!==a||!$('#dialog').open)return;
- a.extras=d.extras;
- if(!keep)a.rows=d.rows.map(r=>({...r,include:r.ok}));
+ const a=S.asm;if(!a||a.busy)return;
+ a.request++;a.keep=keep&&!a.error&&a.rows.length>0;a.loading=true;a.error='';
+ if(!keep)a.rows=[];
  renderAssemble();
+ // One read at a time: rapid checkbox changes replace the pending selection.
+ // Aborting each change alone would leave many SMB reads running on the server.
+ if(a.pump)return a.pump;
+ a.pump=(async()=>{
+  while(currentAssemble(a)){
+   const request=a.request,chosen=[...a.chosen],retain=a.keep;
+   try{
+    const d=chosen.length?await assembleRead(a,'assemble-plan?'+new URLSearchParams({root:a.root,episodes:chosen.join(',')})):{rows:[],extras:a.extras};
+    if(!currentAssemble(a))return;
+    if(request!==a.request)continue;
+    a.extras=d.extras;
+    a.rows=retain?a.rows.map(r=>({...r,ok:r.task?!!d.rows.find(x=>x.rel===r.rel)?.ok:r.ok})):d.rows.map(r=>({...r,include:r.ok}));
+   }catch(e){
+    if(!currentAssemble(a))return;
+    if(request!==a.request)continue;
+    a.error=e.message;
+   }
+   a.loading=false;renderAssemble();return;
+  }
+ })();
+ try{await a.pump;}finally{a.pump=null;}
+}
+async function runAssemble(){
+ const a=S.asm;if(!a||a.loading||a.error||a.busy)return;
+ if(assemblySubmissions.has(a.root))throw Error('合成任务正在提交，请在任务总览确认结果后再试。');
+ const items=a.rows.filter(r=>r.include&&r.ok).map(r=>r.rel),episodes=[...a.chosen],root=a.root;
+ if(!items.length)throw Error('清单里至少勾选一段有效视频');
+ let fit=!!a.fit,submitted=false;
+ a.busy='正在检查视频规格，可关闭窗口取消本次检查…';renderAssemble();
+ try{
+  if(!fit){
+   const sp=await assembleRead(a,'assemble/specs',{root,episodes,items},120000);
+   if(!currentAssemble(a))return;
+   const bad=sp.episodes||[];
+   if(bad.length){
+    const why=bad.map(x=>`${x.episode||'未指定集'}有 ${x.mismatch} 段和基准 ${x.base} 的规格（分辨率/编码）不一致`).join('；');
+    if(!confirm(`检测到分段画面规格不一致：${why}。\n\n点「确定」统一缩放到各集基准规格后合成（不一致的分段会重编码，画质略降）；点「取消」先不合成，可改清单或先导出成同一规格再试。`))return;
+    fit=true;a.fit=true;
+   }
+  }
+  if(!currentAssemble(a))return;
+  a.busy='正在提交合成任务，可关闭窗口继续其他操作；请勿重复提交。';renderAssemble();
+  assemblySubmissions.add(root);
+  submitted=true;
+  // A submitted command is never aborted/retried automatically: it may already run.
+  const d=await api('assemble',{root,episodes,items,fit_mismatch:fit});
+  S.watchJobs.add(d.job_id);
+  if(currentAssemble(a))closeDialog();
+  notice(`已在后台开始合成 ${d.episodes.length} 集、${d.count} 段，可以接着做别的事。进度和成片链接在「任务总览」中查看。`);
+ }catch(e){if(e.name!=='AbortError'){if(currentAssemble(a))a.error=e.message;else notice(e.message,true);}}
+ finally{if(submitted)assemblySubmissions.delete(root);a.busy='';if(currentAssemble(a))renderAssemble();}
 }
 function asmOwners(rows) {
  const marks=rows.map(r=>r.task?r.episode:null);
  return marks.map((m,i)=>m??[...marks.slice(0,i)].reverse().find(x=>x!=null)??marks.slice(i+1).find(x=>x!=null)??S.asm.chosen[0]);
 }
 function renderAssemble() {
- const a=S.asm,many=a.chosen.length>1,owners=asmOwners(a.rows);
- $('#dialog-body').innerHTML=`<div class="rv-asm-eps"><strong>选择集</strong>${a.episodes.map(e=>`<label class="rv-inline"><input type="checkbox" data-asm-ep="${esc(e)}" ${a.chosen.includes(e)?'checked':''}> ${esc(e||'未指定集')}</label>`).join('')}<span class="rv-actions">${btn('全集','asm-all')}${btn('清空','asm-none')}</span></div><p class="rv-caption">勾几集就每集各出一个成片，「全集」就是每一集各出一个。清单按集、集内按剧本顺序列出。取消勾选就不拼这一段，↑ ↓ 调整顺序，也可以插入抽卡备份或外部视频 —— 插入的视频归到它上面最近那一段所在的集。每一集的画面按分段原片拼接，不重新压缩；每段的声音裁或补到这一段画面的长度，保证音画对齐。和本集分段分辨率或编码不同的外部视频只单独适配那一段；本集分段之间规格不一致时，点合成会先提示，确认后统一缩放到基准规格（不一致的分段重编码，画质略降），也可以提前勾选下方的「允许统一缩放规格」。改选集会重新列清单。</p><ol class="rv-asm">${a.rows.map((r,i)=>`<li class="${r.include&&r.ok?'':'rv-off'}"><label class="rv-inline"><input type="checkbox" data-asm-include="${i}" ${r.include&&r.ok?'checked':''} ${r.ok?'':'disabled'}>${many?`<span class="rv-badge">${esc(owners[i]||'')}</span>`:''}<strong>${esc(r.key)}</strong></label><small>${esc(r.rel)}${r.ok?'':' · 还没有有效视频'}${r.task?'':' · 外部视频'}</small><span class="rv-actions">${btn('↑','asm-up',`data-i="${i}" aria-label="上移"`)}${btn('↓','asm-down',`data-i="${i}" aria-label="下移"`)}${r.task?'':btn('移除','asm-remove',`data-i="${i}"`)}</span></li>`).join('')||`<li>${a.chosen.length?'所选集没有分段视频':'先勾选要合成的集'}</li>`}</ol><div class="rv-row"><select id="asm-extra" aria-label="可插入的视频">${a.extras.map(x=>option(x.rel,`${x.from} · ${x.name}`,'')).join('')||option('','没有可插入的视频','')}</select><div class="rv-actions">${btn('插入到末尾','asm-insert',a.extras.length?'':'disabled')}${fileButton('asm-upload','上传外部视频…','.mp4,.mov,.webm','',false)}${btn('刷新清单','asm-refresh')}</div></div><small>超过 40MB 的视频直接复制到项目的 06_成片/插入素材/ 文件夹，再点「刷新清单」。</small><label class="rv-inline"><input type="checkbox" data-action="asm-fit" ${a.fit?'checked':''}> 允许统一缩放规格（规格不一致时点合成会先提示；勾选后不再询问，直接统一到基准规格，画质略降）</label><div class="rv-actions wizard-footer">${btn(many?`合成 ${a.chosen.length} 集（每集一个成片）`:'开始合成','assemble-run',a.chosen.length?'':'disabled',true)}</div>`;
+ const a=S.asm,many=a.chosen.length>1,owners=asmOwners(a.rows),blocked=a.loading||a.busy||a.error;
+ $('#dialog-body').innerHTML=`<fieldset class="rv-asm-controls" ${a.busy?'disabled':''}><div class="rv-asm-eps"><strong>选择集</strong>${a.episodes.map(e=>`<label class="rv-inline"><input type="checkbox" data-asm-ep="${esc(e)}" ${a.chosen.includes(e)?'checked':''}> ${esc(e||'未指定集')}</label>`).join('')}<span class="rv-actions">${btn('全集','asm-all')}${btn('清空','asm-none')}</span></div></fieldset><p id="asm-status" role="status" class="${a.error?'rv-notice is-error':'rv-caption'}">${esc(a.busy||a.error||(a.loading?'正在读取所选集的视频清单，可继续改选或关闭窗口…':`已读取 ${a.rows.length} 段视频`))}</p><p class="rv-caption">勾几集就每集各出一个成片，「全集」就是每一集各出一个。清单按集、集内按剧本顺序列出。取消勾选就不拼这一段，↑ ↓ 调整顺序，也可以插入抽卡备份或外部视频 —— 插入的视频归到它上面最近那一段所在的集。每一集的画面按分段原片拼接，不重新压缩；每段的声音裁或补到这一段画面的长度，保证音画对齐。和本集分段分辨率或编码不同的外部视频只单独适配那一段；本集分段之间规格不一致时，点合成会先提示，确认后统一缩放到基准规格（不一致的分段重编码，画质略降），也可以提前勾选下方的「允许统一缩放规格」。改选集会重新列清单。</p><fieldset class="rv-asm-controls" ${blocked?'disabled':''}><ol class="rv-asm">${a.rows.map((r,i)=>`<li class="${r.include&&r.ok?'':'rv-off'}"><label class="rv-inline"><input type="checkbox" data-asm-include="${i}" ${r.include&&r.ok?'checked':''} ${r.ok?'':'disabled'}>${many?`<span class="rv-badge">${esc(owners[i]||'')}</span>`:''}<strong>${esc(r.key)}</strong></label><small>${esc(r.rel)}${r.ok?'':' · 还没有有效视频'}${r.task?'':' · 外部视频'}</small><span class="rv-actions">${btn('↑','asm-up',`data-i="${i}" aria-label="上移"`)}${btn('↓','asm-down',`data-i="${i}" aria-label="下移"`)}${r.task?'':btn('移除','asm-remove',`data-i="${i}"`)}</span></li>`).join('')||`<li>${a.loading?'正在读取…':a.chosen.length?'所选集没有分段视频':'先勾选要合成的集'}</li>`}</ol><div class="rv-row"><select id="asm-extra" aria-label="可插入的视频">${a.extras.map(x=>option(x.rel,`${x.from} · ${x.name}`,'')).join('')||option('','没有可插入的视频','')}</select><div class="rv-actions">${btn('插入到末尾','asm-insert',a.extras.length?'':'disabled')}${fileButton('asm-upload','上传外部视频…','.mp4,.mov,.webm','',false)}</div></div><small>超过 40MB 的视频直接复制到项目的 06_成片/插入素材/ 文件夹，再点「刷新清单」。</small><label class="rv-inline"><input type="checkbox" data-action="asm-fit" ${a.fit?'checked':''}> 允许统一缩放规格（规格不一致时点合成会先提示；勾选后不再询问，直接统一到基准规格，画质略降）</label></fieldset><div class="rv-actions wizard-footer">${btn('刷新清单','asm-refresh',a.loading||a.busy?'disabled':'')}${btn(many?`合成 ${a.chosen.length} 集（每集一个成片）`:'开始合成','assemble-run',blocked||!a.rows.some(r=>r.include&&r.ok)?'disabled':'',true)}</div>`;
 }
 async function loadDelete() {
  const d=S.del;if(!d)return;
@@ -565,7 +625,7 @@ function outputList() {
   .map(t=>({t,r:res.get(t.key),cat:outCat(t,res.get(t.key))})).filter(x=>!type||x.cat===type);
  const selected=outputSelection();S.outputVisible=rows.filter(x=>!S.data.running?.[x.t.key]).map(x=>x.t.key);
  renderOutputSelection();
- const card=({t,r})=>`<article class="rv-panel rv-outcard"><label class="rv-inline"><input type="checkbox" data-output-key="${esc(t.key)}" ${selected.has(t.key)?'checked':''} ${S.data.running?.[t.key]?'disabled':''}> 选择${S.data.running?.[t.key]?'（正在生成）':''}</label>${t.kind==='video'?`<video controls preload="metadata" src="${esc(fileURL(t.output))}"></video>`:`<a href="${esc(fileURL(t.output))}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(fileURL(t.output))}" alt="${esc(r?.name||t.key)}"></a>`}<strong>${esc(r?.name||t.key)}</strong><small>${esc(t.key)} · ${esc(t.output)}</small><div class="rv-actions">${fileLink(t.output,'原文件')}${btn('在生产树中查看','jump',`data-key="${esc(t.key)}"`)}${btn(t.kind==='video'?'重新抽卡':'图片重抽','reroll',`data-key="${esc(t.key)}"`)}${btn('删除…','delete',`data-key="${esc(t.key)}"`)}</div></article>`;
+ const card=({t,r})=>`<article class="rv-panel rv-outcard"><label class="rv-inline"><input type="checkbox" data-output-key="${esc(t.key)}" ${selected.has(t.key)?'checked':''} ${S.data.running?.[t.key]?'disabled':''}> 选择${S.data.running?.[t.key]?'（正在生成）':''}</label>${t.kind==='video'?`<video controls preload="none" src="${esc(fileURL(t.output))}"></video>`:`<a href="${esc(fileURL(t.output))}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(fileURL(t.output))}" alt="${esc(r?.name||t.key)}"></a>`}<strong>${esc(r?.name||t.key)}</strong><small>${esc(t.key)} · ${esc(t.output)}</small><div class="rv-actions">${fileLink(t.output,'原文件')}${btn('在生产树中查看','jump',`data-key="${esc(t.key)}"`)}${btn(t.kind==='video'?'重新抽卡':'图片重抽','reroll',`data-key="${esc(t.key)}"`)}${btn('删除…','delete',`data-key="${esc(t.key)}"`)}</div></article>`;
  const subOf=x=>x.cat==='video'?(x.t.episode||'未指定集'):['fixed','state'].includes(x.cat)?(x.r?.semantic||''):'';
  const subName=(cat,s)=>cat==='video'?s:(S.boot.semantics[s]||s||'未分类');
  const cmp=cat=>cat==='video'?(a,b)=>a.localeCompare(b,'zh',{numeric:true}):(a,b)=>(rank.indexOf(a)+1||99)-(rank.indexOf(b)+1||99);
@@ -745,7 +805,7 @@ const actions={
  'video-reference-remove':async(el)=>{await post('video-reference/remove',{key:el.dataset.key,url:el.dataset.ref});invalidatePlan();await loadProject();notice('参考视频引用已移除，正在运行的批次不受影响。');},
  'delete-run':async()=>{const d=S.del;if(!d||d.loading)return;const keys=deleteFiles().map(x=>x.key);if(!keys.length)return;const r=await api('delete',{root:d.root,keys});closeDialog();invalidatePlan();if(S.root===d.root)await loadProject();notice(`已把 ${r.moved.length} 个文件移到 ${r.folder}。这些任务变回待生产，要重做就勾上再生产。`);},
  'asm-all':async()=>{S.asm.chosen=[...S.asm.episodes];await loadAssemble();},
- 'asm-none':()=>{S.asm.chosen=[];S.asm.rows=[];renderAssemble();},
+ 'asm-none':()=>{S.asm.chosen=[];return loadAssemble();},
  'detail':e=>{S.detail=e.dataset.id;$$('[data-action="detail"]',main).forEach(b=>b.closest('.rv-leaf')?.classList.toggle('active',b.dataset.id===S.detail));renderDetail();},
  'select-visible':()=>setSelection(S.visibleKeys,true),'clear-visible':()=>setSelection(S.visibleKeys,false),'select-all':()=>setSelection(S.data.tasks.map(t=>t.key),true),
  'dependencies':async()=>{await post('dependencies');await loadProject();notice('已补选必要上游；有效成品继续复用。');},
@@ -761,14 +821,14 @@ const actions={
  'job':e=>jobDetail(e.dataset.id),
  'global-job':e=>jobDetail(e.dataset.id,e.dataset.root),
  'job-project':async e=>{$('#runtime').open=false;await actions.open(e);show('production');},
- 'assemble':async()=>{const eps=[...new Set(S.data.tasks.filter(t=>t.kind==='video').map(t=>t.episode||''))].sort((a,b)=>a.localeCompare(b,'zh',{numeric:true}));S.asm={root:S.root,chosen:eps.length?[eps[0]]:[],rows:[],extras:[],episodes:eps,fit:false};dialog('合成成片','<p>正在读取清单…</p>');await loadAssemble();},
+ 'assemble':async()=>{if(assemblySubmissions.has(S.root))throw Error('合成任务正在提交，请在任务总览确认结果后再试。');const eps=[...new Set(S.data.tasks.filter(t=>t.kind==='video').map(t=>t.episode||''))].sort((a,b)=>a.localeCompare(b,'zh',{numeric:true}));dialog('合成成片','');S.asm={root:S.root,chosen:eps.length?[eps[0]]:[],rows:[],extras:[],episodes:eps,fit:false,request:0};await loadAssemble();},
  'asm-refresh':()=>loadAssemble(true),
  'asm-up':e=>{const i=+e.dataset.i,r=S.asm.rows;if(i>0)[r[i-1],r[i]]=[r[i],r[i-1]];renderAssemble();},
  'asm-down':e=>{const i=+e.dataset.i,r=S.asm.rows;if(i<r.length-1)[r[i+1],r[i]]=[r[i],r[i+1]];renderAssemble();},
  'asm-remove':e=>{S.asm.rows.splice(+e.dataset.i,1);renderAssemble();},
  'asm-insert':()=>{const x=S.asm.extras.find(x=>x.rel===$('#asm-extra')?.value);if(!x)throw Error('先选一个要插入的视频');S.asm.rows.push({rel:x.rel,key:x.name,task:false,ok:true,include:true});renderAssemble();},
- 'asm-fit':e=>{S.asm.fit=e.target.checked;},
- 'assemble-run':async()=>{const items=S.asm.rows.filter(r=>r.include&&r.ok).map(r=>r.rel);if(!items.length)throw Error('清单里至少勾选一段有效视频');let fit=!!S.asm.fit;if(!fit){const sp=await post('assemble/specs',{episodes:S.asm.chosen,items});const bad=sp.episodes||[];if(bad.length){const why=bad.map(x=>`${x.episode||'未指定集'}有 ${x.mismatch} 段和基准 ${x.base} 的规格（分辨率/编码）不一致`).join('；');if(!confirm(`检测到分段画面规格不一致：${why}。\n\n点「确定」统一缩放到各集基准规格后合成（不一致的分段会重编码，画质略降）；点「取消」先不合成，可改清单或先导出成同一规格再试。`))return;fit=true;S.asm.fit=true;}}const d=await post('assemble',{episodes:S.asm.chosen,items,fit_mismatch:fit});S.watchJobs.add(d.job_id);closeDialog();await loadProject(S.root,false);if(S.page==='production')renderJobs();notice(`已在后台开始合成 ${d.episodes.length} 集、${d.count} 段，可以接着做别的事。进度和成片链接在生产页的批次列表或右上角「任务总览」里看，每合完一集就能打开那一集；中途可以停止。`);},
+ 'asm-fit':e=>{S.asm.fit=e.checked;},
+ 'assemble-run':runAssemble,
  'quality-review':async e=>{
   const root=S.root,t=S.data.tasks.find(t=>t.key===e.dataset.key),token=reviewToken(root,e.dataset.key);
   if(!t||reviewPending.has(token))return;
@@ -812,7 +872,7 @@ document.addEventListener('change',safe(async e=>{const el=e.target;
  if(el.dataset.bulkKey!==undefined){const r=S.bulk?.rows[+el.dataset.bulkKey],t=S.data.tasks.find(x=>x.key===el.value.trim()&&x.kind!=='video');if(!r)return;if(!t)throw Error(`没有出图任务「${el.value.trim()}」，从下拉提示里选一个任务 ID`);if(!r.candidates.some(c=>c.key===t.key))r.candidates.unshift({key:t.key,kind:t.kind,name:S.data.resources.find(x=>x.task_key===t.key)?.name||t.key,output:t.output,exists:!!t.exists});r.choice=t.key;r.note='';renderBulk();return;}
  if(el.dataset.bulkChoice!==undefined){const r=S.bulk?.rows[+el.dataset.bulkChoice];if(r){r.choice=el.value;r.note=el.value?'':r.note;renderBulk();}return;}
  if(el.dataset.asmInclude!==undefined){S.asm.rows[+el.dataset.asmInclude].include=el.checked;renderAssemble();return;}
- if(el.id==='asm-upload'&&el.files[0]){const file=el.files[0];el.value='';const d=await post('assemble/upload',{filename:file.name,content_b64:await readFile(file)});S.asm.rows.push({rel:d.rel,key:d.name,task:false,ok:true,include:true});await loadAssemble(true);notice(`已上传 ${d.name}，插在清单末尾。`);return;}
+ if(el.id==='asm-upload'&&el.files[0]){const a=S.asm,file=el.files[0];el.value='';const d=await api('assemble/upload',{root:a.root,filename:file.name,content_b64:await readFile(file)});if(!currentAssemble(a))return;a.rows.push({rel:d.rel,key:d.name,task:false,ok:true,include:true});await loadAssemble(true);notice(`已上传 ${d.name}，插在清单末尾。`);return;}
  if(el.id==='project-picker'){S.root=el.value;S.data=null;S.detail='';if(S.root){await loadProject(S.root,false);show('production');}else show('projects');return;}
  const filters={'project-status':'status','project-type':'type','project-sort':'sort','asset-status':'assetStatus','asset-type':'assetType'};
  if(filters[el.id]){S.filters[filters[el.id]]=el.value;el.id.startsWith('project')?projectList():renderTree();return;}
@@ -850,7 +910,7 @@ document.addEventListener('change',safe(async e=>{const el=e.target;
   const box=input.parentElement.querySelector('[data-pms-provider]');if(box){box.dataset.pmsProvider=el.value;box.dataset.pmsModel=input.value;box.dataset.pmsModels=JSON.stringify(models);}
  }
 }));
-$('#dialog-close').addEventListener('click',closeDialog);$('#dialog').addEventListener('close',()=>{S.job='';S.jobRequest++;S.editor=null;S.del=null;});
+$('#dialog-close').addEventListener('click',closeDialog);$('#dialog').addEventListener('close',()=>{if($('#dialog').open)return;cancelAssemble();S.job='';S.jobRequest++;S.editor=null;S.del=null;});
 $('#dialog').addEventListener('click',e=>{const d=$('#dialog');if(e.target!==d||!d.classList.contains('rv-job-dialog'))return;const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog();});
 $('#apply-advice').addEventListener('click',safe(()=>{const n=S.runtime?.advice?.limit;if(n==null||n<1)throw Error('当前样本不足，暂不能给出可用建议');S.tab='limits';show('settings');$('[name=global]').value=n;notice('建议已填入，检查各服务商额度后点击保存。');}));
 let cloudRefresh=null;

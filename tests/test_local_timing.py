@@ -36,6 +36,24 @@ def test_timings_are_recorded_without_project_paths(recorder):
     assert 'secret-path' not in json.dumps(event)
 
 
+@pytest.mark.parametrize('route', ['assemble-plan', 'assemble/specs', 'assemble'])
+def test_assembly_reads_and_submission_upload_basic_timings(recorder, route):
+    manager, queue = recorder
+    class Handler:
+        server = SimpleNamespace(studio_login=manager)
+        path = '/api/agent/' + route + '?root=private-share-path'
+        @D.local_request
+        def run(self):
+            with T.stage('outputs_validate'):
+                T.count('outputs_checked', 90)
+    Handler().run()
+    _, event = queue.get_nowait()
+    assert not event.get('_local_only')
+    assert event['operation'] == '/api/agent/' + route
+    assert event['timing']['counts']['outputs_checked'] == 90
+    assert 'private-share-path' not in json.dumps(event)
+
+
 def test_background_disk_failure_is_not_reported_as_an_http_failure(recorder):
     from core import project_snapshot as P
     manager, queue = recorder

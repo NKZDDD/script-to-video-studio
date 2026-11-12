@@ -9,15 +9,19 @@
 from __future__ import annotations
 
 import os
+import json
+from functools import wraps
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import threading
+import tempfile
 import time
 
 from . import agent_projects as A, agent_runtime as R, probe, submitted
-from .store import write_json
+from .incremental_files import Reader
+from .local_timing import stage, count
 
 BACKUP_DIR = "05_分段视频/_抽卡备份"
 INSERT_DIR = "06_成片/插入素材"
@@ -26,8 +30,49 @@ _WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _START_LOCK = threading.Lock()
 
 
+def _fresh_project_read(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        # A new, forced snapshot for EACH request, including execution preflight.
+        # Slow SMB reads must not hold store.LOCK, also used by local config APIs.
+        # Reader checks identities around reads; no previous view cache is reused.
+        with Reader().cycle(force=True):
+            return fn(*args, **kwargs)
+    return wrapped
+
+
+def _write_record(path, data):
+    """Atomic, single-writer assembly records; never hold the global config lock.
+
+    Only unique MASTER sidecars and this job's result.json use this path. Shared
+    project settings still use the normal store transaction lock.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent,
+                                         prefix=target.name + '.', suffix='.tmp', delete=False) as f:
+            temp = f.name
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        for attempt in range(5):
+            try:
+                os.replace(temp, target)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(.05 * (attempt + 1))
+    finally:
+        if temp and os.path.exists(temp):
+            os.unlink(temp)
+
+
 def _videos(pj):
-    return [t for t in A.task_rows(pj.tasks(), legacy=True) if t["kind"] == "video"]
+    with stage('materials'):
+        videos = [t for t in A.task_rows(pj.tasks(), legacy=True) if t["kind"] == "video"]
+        count('tasks', len(videos))
+        return videos
 
 
 def _extras(pj) -> list:
@@ -43,48 +88,57 @@ def _extras(pj) -> list:
     return sorted(rows, key=lambda r: -r["mtime"])
 
 
-def _chosen(pj, episodes) -> list:
+def _chosen(pj, episodes, videos=None) -> list:
     """要合成的集，按集号顺序。一集时传字符串，多集 / 全集传列表。"""
     wanted = [episodes] if isinstance(episodes, str) else list(episodes or [])
-    known = sorted({t.get("episode", "") for t in _videos(pj)})
+    known = sorted({t.get("episode", "") for t in (_videos(pj) if videos is None else videos)})
     unknown = [e for e in wanted if e not in known]
     if unknown:
         raise ValueError("这些集没有分段视频：" + "、".join(unknown))
     return [e for e in known if e in wanted]
 
 
-def _in_order(pj, episodes) -> list:
+def _in_order(pj, episodes, videos=None) -> list:
     """所选各集的分段，先按集、集内按剧本顺序。"""
     rank = {e: i for i, e in enumerate(episodes)}
-    videos = [t for t in _videos(pj) if t.get("episode", "") in rank]
+    videos = [t for t in (_videos(pj) if videos is None else videos) if t.get("episode", "") in rank]
     return sorted(videos, key=lambda t: rank[t.get("episode", "")])
 
 
+@_fresh_project_read
 def plan(pj, episodes) -> dict:
     videos = _videos(pj)
-    chosen = _chosen(pj, episodes)
-    rows = [{"rel": t["output"], "key": t["key"], "task": True, "episode": t.get("episode", ""),
-             "ok": R.valid_output(str(A.inside(pj.root, t["output"])))}
-            for t in _in_order(pj, chosen)]
+    chosen = _chosen(pj, episodes, videos)
+    with stage('outputs_validate'):
+        rows = [{"rel": t["output"], "key": t["key"], "task": True, "episode": t.get("episode", ""),
+                 "ok": R.valid_output(str(A.inside(pj.root, t["output"])))}
+                for t in _in_order(pj, chosen, videos)]
+        count('outputs_checked', len(rows))
+    with stage('outputs_scan'):
+        extras = _extras(pj)
     return {"episodes": sorted({t.get("episode", "") for t in videos}), "chosen": chosen,
-            "rows": rows, "extras": _extras(pj)}
+            "rows": rows, "extras": extras}
 
 
+@_fresh_project_read
 def specs(pj, episodes, items) -> dict:
     """合成前先看每一集要拼的分段画面规格是否一致，供页面提示改用统一缩放。
 
     只比对本项目的分段：外部视频（插入素材、抽卡备份）规格不同会自动适配，不算冲突。
     返回不一致的集：[{episode, base, total, mismatch}]，全一致时为空。
     """
-    chosen = _chosen(pj, episodes)
-    groups = _split(pj, chosen, list(items or []))
-    outputs = {t["output"] for t in _videos(pj)}
+    videos = _videos(pj)
+    chosen = _chosen(pj, episodes, videos)
+    groups = _split(pj, chosen, list(items or []), videos)
+    outputs = {t["output"] for t in videos}
     found = []
     for ep in chosen:
         infos = {}
         for rel in groups[ep]:
             if rel in outputs:
-                info = probe.media_info(str(A.inside(pj.root, rel)))
+                with stage('outputs_validate'):
+                    info = probe.media_info(str(A.inside(pj.root, rel)))
+                    count('outputs_checked')
                 if info:
                     infos[rel] = info
         ref = next((rel for rel in groups[ep] if rel in infos), None)
@@ -116,13 +170,13 @@ def save_insert(pj, filename: str, raw: bytes) -> dict:
     return {"rel": f"{INSERT_DIR}/{target.name}", "name": target.name}
 
 
-def _split(pj, chosen: list, items: list) -> dict:
+def _split(pj, chosen: list, items: list, videos=None) -> dict:
     """清单按集分开，每集一个成片。
 
     分段视频归它自己那一集；插进来的外部视频（抽卡备份、插入素材）归它**上面最近的那一段**
     所在的集，排在最前面的归它下面第一段的集 —— 和人在清单里看到的位置一致。
     """
-    owner = {t["output"]: t.get("episode", "") for t in _videos(pj)}
+    owner = {t["output"]: t.get("episode", "") for t in (_videos(pj) if videos is None else videos)}
     marks = [owner.get(rel) for rel in items]
     groups = {e: [] for e in chosen}
     for i, rel in enumerate(items):
@@ -142,27 +196,35 @@ def _split(pj, chosen: list, items: list) -> dict:
 
 def _prepare(pj, episodes, items) -> tuple:
     """把所有集的清单核对完：(所选集, 每集清单, 本项目分段输出, ffmpeg)。只读，秒级。"""
-    chosen = _chosen(pj, episodes)
+    videos = _videos(pj)
+    chosen = _chosen(pj, episodes, videos)
     if not chosen:
         raise ValueError("先选要合成的集")
-    outputs = {t["output"] for t in _videos(pj)}
+    outputs = {t["output"] for t in videos}
+    checked = {}
+    def valid(rel):
+        if rel not in checked:
+            with stage('outputs_validate'):
+                path = A.inside(pj.root, rel)
+                checked[rel] = path.suffix.lower() in VIDEO_EXT and R.valid_output(str(path))
+                count('outputs_checked')
+        return checked[rel]
     if items is None:
         groups = {}
         for ep in chosen:
-            videos = _in_order(pj, [ep])
-            if not videos or any(not R.valid_output(str(A.inside(pj.root, t["output"]))) for t in videos):
+            segments = _in_order(pj, [ep], videos)
+            if not segments or any(not valid(t["output"]) for t in segments):
                 raise ValueError(f"{ep} 的视频尚未完整生成，不能合成缺段成片")
-            groups[ep] = [t["output"] for t in videos]
+            groups[ep] = [t["output"] for t in segments]
     else:
         if not items:
             raise ValueError("拼接清单是空的，至少保留一段")
-        groups = _split(pj, chosen, list(items))
+        groups = _split(pj, chosen, list(items), videos)
     allowed = (BACKUP_DIR + "/", INSERT_DIR + "/")
     for rel in (r for rels in groups.values() for r in rels):
         if rel not in outputs and not str(rel).startswith(allowed):
             raise ValueError(f"只能拼接本项目的分段视频、抽卡备份或插入素材：{rel}")
-        path = A.inside(pj.root, rel)
-        if path.suffix.lower() not in VIDEO_EXT or not R.valid_output(str(path)):
+        if not valid(rel):
             raise ValueError(f"{rel} 不存在或不是有效的视频，先生成或从清单里去掉")
     ff = probe.find_ffmpeg()
     if not ff:
@@ -170,6 +232,7 @@ def _prepare(pj, episodes, items) -> tuple:
     return chosen, groups, outputs, ff
 
 
+@_fresh_project_read
 def build(pj, episodes, items=None, fit_mismatch=False) -> dict:
     """每一集各出一个成片，当场合成完再返回。先把所有集的清单核对完，再逐集合成 —— 不会合出一半才报错。"""
     chosen, groups, outputs, ff = _prepare(pj, episodes, items)
@@ -188,6 +251,7 @@ def _assembling(jobs, root: str) -> set:
     return out
 
 
+@_fresh_project_read
 def start(pj, episodes, items, jobs, fit_mismatch=False) -> dict:
     """后台合成：清单当场核对，编码在后台逐集跑，页面可以接着做别的事。
 
@@ -195,12 +259,13 @@ def start(pj, episodes, items, jobs, fit_mismatch=False) -> dict:
     每一集是任务明细里的一行，做完一集就能打开那一集的成片；停止会打断正在跑的那一集。
     """
     chosen, groups, outputs, ff = _prepare(pj, episodes, items)
+    title = pj.meta().get("title", "")
     with _START_LOCK:
         running = sorted(_assembling(jobs, pj.root) & set(chosen))
         if running:
             raise ValueError(f"{'、'.join(running)} 正在合成，等它合完或先停止那一批")
         job = jobs.create("assemble", len(chosen), 1, project_root=pj.root,
-                          project_name=pj.meta().get("title", ""), provider="ffmpeg")
+                          project_name=title, provider="ffmpeg")
         for ep in chosen:
             job.set_item(ep, state="pending", msg=f"{len(groups[ep])} 段，排队中")
 
@@ -223,7 +288,7 @@ def start(pj, episodes, items, jobs, fit_mismatch=False) -> dict:
             job.status = "cancelled" if job.cancelled else ("error" if counts.get("failed") else "done")
         finally:
             job.finished_at = time.time()
-            write_json(str(A.inside(pj.root, f"07_检查与记录/jobs/{job.id}/result.json")), job.snapshot())
+            _write_record(str(A.inside(pj.root, f"07_检查与记录/jobs/{job.id}/result.json")), job.snapshot())
     threading.Thread(target=go, daemon=True).start()
     return {"ok": True, "job_id": job.id, "episodes": chosen, "count": sum(len(g) for g in groups.values())}
 
@@ -250,7 +315,7 @@ def _build_one(pj, ff, episode: str, items: list, outputs: set, cancel=None,
         os.replace(partial, output)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    write_json(str(output.with_suffix(".json")), {"episode": episode, "items": list(items), "mode": mode,
+    _write_record(str(output.with_suffix(".json")), {"episode": episode, "items": list(items), "mode": mode,
                                                   "created_at": time.strftime("%Y-%m-%d %H:%M:%S")})
     return {"episode": episode, "rel": rel, "mode": mode, "count": len(items)}
 
