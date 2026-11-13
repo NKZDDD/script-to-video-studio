@@ -113,7 +113,7 @@ out = COLLECT(gui, cli, a.binaries, a.datas, name='Respect-Studio')
                "url": "https://login.respect.chat/downloads/" + output.name,
                "sha256": checksum, "bytes": output.stat().st_size,
                "build_sha256": build_hash, "mandatory": False,
-               "notes": "修复合成选集读取共享盘、成片完成记录写入占用全局配置锁，导致其他页面操作一起等待的问题。连续改选合并清单请求，旧结果不再覆盖新选择；读取超时可重试，等待时可关闭窗口。合成提交绑定原项目，迟到响应不再关闭其他窗口，不自动重复提交。产物页视频改为播放时读取，补充合成清单、规格检查和提交的分阶段耗时。保留生产前真实文件校验、配置、项目、Key 和已有产物。推荐更新，可跳过；沿用现有服务端和服务商适配包。"}
+               "notes": "修复普通刷新反复全量校验图片的问题，复用已通过且未变化的产物校验，重新检查变化或此前未通过的文件。读取期间文件发生变化时自动重试，保留上次确认的页面状态；真实读取错误单独提示。新增失败阶段、原因、系统错误码与重试次数，配套服务端 1.13.4 可查看完整诊断。保留生产前真实文件校验、配置、项目、Key 和已有产物。推荐更新，可跳过；无需更换服务商适配包。"}
     (build / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding="utf-8")
     output.with_suffix(".exe.sha256").write_text(checksum + "  " + output.name + "\n", encoding="ascii")
     print(json.dumps(release, ensure_ascii=False))
