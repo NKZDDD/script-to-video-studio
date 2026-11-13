@@ -8,7 +8,7 @@ import re
 from core.apiutil import ApiError, extract_image_items, extract_task_id
 from core.providers.base import Provider
 
-PATCH_VERSION = '20261013.1'
+PATCH_VERSION = '20261106.1'
 R10 = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9']
 R8 = [v for v in R10 if v not in ('5:4', '4:5')]
 R7 = [v for v in R8 if v != '21:9']
@@ -23,6 +23,7 @@ IMAGE_MODELS = [
     *[f'{s}-{t}k' for s in ('nano-banana-pro', 'nano-banana2') for t in (1, 2, 4)],
     'doubao-seedream-5-0-pro', 'doubao-seedream-5-0-flash', 'seedream-5.0-pro-x',
     'grok-imagine-image', 'grok-imagine-image-2.0', 'midjourney-v7', 'midjourney-1k', 'midjourney-2k',
+    'Z-Image-Turbo',
 ]
 CATALOG_OPTIONS = {'gpt-image-2': {'sizes': ['1:1',
                            '1024x1024',
@@ -375,6 +376,11 @@ def model_options(model):
         opts.update(size_mode='mixed', allow_custom_size=True, max_refs=5)
     elif model.startswith('midjourney-'):
         opts.update(sizes=list(MJ), refs_unlimited=True)
+    elif model == 'Z-Image-Turbo':
+        # Official model profile (2026-10-28): text-to-image only.
+        opts.update(sizes=['1:1', '4:3', '3:4', '16:9', '9:16',
+                           'square_hd', 'square', 'portrait_4_3', 'portrait_16_9',
+                           'landscape_4_3', 'landscape_16_9'], max_refs=0, refs_unlimited=False)
     latest = CATALOG_OPTIONS.get(model, {})
     opts['sizes'] = list(dict.fromkeys(latest.get('sizes', []) + opts['sizes']))
     if 'max_refs' in latest:

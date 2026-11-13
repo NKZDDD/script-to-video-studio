@@ -327,6 +327,8 @@ class ValeCloudsProvider(Provider):
         log(f"NY 图片 {model}: size={size}，参考图 {len(files)} 张")
         if files:
             form = [("model", model), ("prompt", task.prompt), ("n", "1"), ("size", size)]
+            # No filename for text parts: upstream reads these as form fields.
+            form = [(name, (None, value)) for name, value in form]
             data = self.session.request("POST", "/v1/images/edits", files=form + files,
                                         retries=1, timeout=600)
         else:
