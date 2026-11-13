@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import FileResponse
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .admin import Body, WEB, current
 from .service import AuthError, digest
@@ -33,6 +33,40 @@ CREATE INDEX IF NOT EXISTS diagnostics_received ON request_diagnostics(received_
 '''
 
 
+class Production(Body):
+    """Optional Batch evidence, joined to usage by usage_event_id. No free-form errors."""
+    application: Literal['batch'] = 'batch'
+    batch_id: str = Field(default='', max_length=160)
+    task_index: int = Field(ge=0, le=10000000)
+    attempt: int = Field(ge=0, le=1000000)
+    provider: str = Field(default='', max_length=160)
+    model: str = Field(default='', max_length=160)
+    wire_model: str = Field(default='', max_length=160)
+    key_id: str = Field(default='', max_length=160)
+    key_name: str = Field(default='', max_length=160)
+    usage_event_id: str = Field(default='', pattern=r'^(?:[a-f0-9-]{36})?$')
+    task_id: str = Field(default='', max_length=160)
+    result_state: Literal['not_submitted', 'attempted', 'submitted', 'completed', 'failed', 'pending', 'unknown']
+    reference_count: int = Field(ge=0, le=10000)
+    stage: Literal['authorize', 'references', 'submit', 'query', 'request', 'download', 'complete']
+    network_mode: Literal['system', 'direct', 'custom', 'unknown']
+    adapter_hash: str = Field(default='', pattern=r'^(?:[a-f0-9]{64})?$')
+    exception_type: str = Field(default='', max_length=80)
+    error_hint: Literal['', 'proxy_connection', 'model_missing', 'single_reference_only',
+                        'r2_unauthorized', 'r2_unavailable', 'bad_gateway'] = ''
+    http_status: int = Field(default=0, ge=0, le=599)
+    upstream_request_id: str = Field(default='', max_length=128)
+
+    @field_validator('batch_id', 'provider', 'model', 'wire_model', 'key_id', 'key_name', 'task_id',
+                     'exception_type', 'upstream_request_id')
+    @classmethod
+    def safe_label(cls, value):
+        if (not re.fullmatch(r'[\w .:/(){}+@-]*', value) or
+                re.search(r'\bsk-|bearer|secret|password|https?://', value, re.I)):
+            raise ValueError('诊断标签包含不支持的内容')
+        return value
+
+
 class Event(Body):
     event_id: str = Field(pattern=r'^[a-f0-9-]{36}$')
     at: int = Field(ge=0, le=4102444800)
@@ -46,6 +80,7 @@ class Event(Body):
     request_id: str = Field(default='', pattern=r'^(?:[a-f0-9-]{36})?$')
     host: str = Field(default='', max_length=253, pattern=r'^[a-zA-Z0-9.:-]*$')
     version: str = Field(default='', pattern=r'^(?:[0-9]{1,6}(?:\.[0-9]{1,6}){2,3})?$')
+    production: Production | None = None
     timing: Timing | None = None
 
 
@@ -228,7 +263,8 @@ def javascript():
 
 @router.get('/admin/api/users/{name}/diagnostics')
 def view(name: str, request: Request, page: int = 1, source: str = '', outcome: str = '',
-         kind: str = '', hours: int = 24, request_id: str = ''):
+         kind: str = '', hours: int = 24, request_id: str = '', upstream_request_id: str = '',
+         usage_event_id: str = ''):
     from .provisioning import user_id
     from .service import username
     current(request)
@@ -236,12 +272,18 @@ def view(name: str, request: Request, page: int = 1, source: str = '', outcome: 
     user_id(auth, name)
     if (source not in ('', 'server', 'client') or outcome not in ('', 'success', 'error') or
             kind not in ('', 'auth', 'llm', 'provider', 'local') or not 1 <= hours <= 720 or
-            not 1 <= page <= 1000 or (request_id and not re.fullmatch(r'[a-f0-9-]{36}', request_id))):
+            not 1 <= page <= 1000 or (request_id and not re.fullmatch(r'[a-f0-9-]{36}', request_id)) or
+            (upstream_request_id and not re.fullmatch(r'[a-zA-Z0-9_-]{8,128}', upstream_request_id)) or
+            (usage_event_id and not re.fullmatch(r'[a-f0-9-]{36}', usage_event_id))):
         raise AuthError(422, 'invalid_filter', '诊断筛选参数不正确')
     where, args = 'username=? AND received_at>=?', [username(name), auth.now()-hours*3600]
     for key, value in [('source', source), ('outcome', outcome), ('kind', kind), ('request_id', request_id)]:
         if value:
             where += ' AND '+key+'=?'
+            args.append(value)
+    for key, value in [('upstream_request_id', upstream_request_id), ('usage_event_id', usage_event_id)]:
+        if value:
+            where += " AND json_extract(payload, '$.production."+key+"')=?"
             args.append(value)
     with auth.store.connect() as db:
         total = db.execute('SELECT COUNT(*) FROM request_diagnostics WHERE '+where, args).fetchone()[0]

@@ -27,3 +27,7 @@
 }
 
 #client-reports{width:min(1500px,96vw)}#client-reports .toolbar{flex-wrap:wrap;padding:0;align-items:end}#client-reports td{overflow-wrap:anywhere;max-width:360px}#report-search{min-width:260px}#report-detail{margin-top:24px}#reports-message{color:#b23528}
+
+#request-diagnostics .production-detail td{font-weight:400;max-width:none;background:#f7f9fc;padding:12px 20px}
+#request-diagnostics .production-detail summary{cursor:pointer;font-weight:600}
+#request-diagnostics .production-detail details[open] div{margin-top:6px}

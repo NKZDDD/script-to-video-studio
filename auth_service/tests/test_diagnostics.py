@@ -120,6 +120,82 @@ def test_body_limits_and_telemetry_does_not_generate_more_request_logs(env):
     assert account(c, source='server').json()['total'] == 0
 
 
+def test_batch_production_correlation_filters_dedup_and_private_fields(env):
+    c, auth, _ = env
+    token = auth.login('customer', PASSWORD, DEVICE, 'test', 'test')['access_token']
+    headers = {'Authorization':'Bearer '+token}
+    production = dict(application='batch', batch_id='20261107-172155-abcd', task_index=1, attempt=1,
+        provider='valeclouds', model='midjourney-v8.2', key_id='key-1', key_name='NY-vale',
+        usage_event_id=str(uuid.uuid4()), result_state='failed', reference_count=3,
+        stage='submit', network_mode='system', error_hint='single_reference_only',
+        upstream_request_id='202611070921550092353688268d9d6VZd1Vf4G')
+    item = event(production=production, status=400)
+    item.update(kind='provider', operation='submit', category='http')
+    body = dict(device_id=DEVICE, events=[item])
+    for _ in range(2):
+        r = c.post('/api/v1/auth/diagnostics', json=body, headers=headers)
+        assert r.status_code == 200, r.text
+    login(c)
+    data = account(c, kind='provider', upstream_request_id=production['upstream_request_id']).json()
+    assert data['total'] == 1 and data['events'][0]['production']['model'] == 'midjourney-v8.2'
+    assert account(c, usage_event_id=production['usage_event_id']).json()['total'] == 1
+    assert account(c, usage_event_id=str(uuid.uuid4())).json()['total'] == 0
+    assert account(c, upstream_request_id="' OR 1=1--").status_code == 422
+    for key,value in [('model','sk-LEAK'),('key_name','https://private.invalid'),('prompt','must not upload'),
+                       ('message','raw response'),('network_mode','http://proxy.invalid:80')]:
+        bad = dict(body, events=[dict(item, production=dict(production, **{key:value}))])
+        assert c.post('/api/v1/auth/diagnostics', json=bad, headers=headers).status_code == 422
+    assert DEVICE not in json.dumps(data)
+
+
+def test_batch_wire_payload_reaches_real_server(env, tmp_path):
+    """Exercise the Batch emitter and actual auth endpoint in separate import namespaces."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    batch_root = Path(__file__).resolve().parents[3] / 'respect_batch'
+    if not batch_root.is_dir():
+        pytest.skip('Batch repository required for cross-client integration')
+    script = r'''
+import json,sys,uuid
+from types import SimpleNamespace as N
+sys.path.insert(0,sys.argv[1])
+from core import paths, production_diagnostics as D
+from core.apiutil import HttpSession
+import requests
+paths.set_data_dir(sys.argv[2])
+run=N(id='20261107-test-abcd',cfg={'_usage':{'owner':'test-owner','key_id':'key-1','key_name':'NY-vale'}})
+task=N(idx=1,attempts=1,provider='valeclouds',model='midjourney-v8.2',usage=None,refs=['not-reported'])
+def reject(*args,**kw):
+    r=requests.Response();r.status_code=400
+    r._content=b'{"error":{"message":"Midjourney V8.2 image-to-image accepts one reference; Blend is not enabled (request id: 202611070921550092353688268d9d6VZd1Vf4G)"}}'
+    return r
+requests.request=reject
+try:
+    with D.attempt(run,task):
+        task.usage={'event_id':str(uuid.uuid4()),'status':'failed'}
+        HttpSession('sk-NEVER-UPLOAD','https://private.invalid').request('POST','/v1/images/edits',json_body={'model':task.model,'prompt':'NEVER-UPLOAD-PROMPT'},retries=1,submit=True)
+except Exception:pass
+with D.connection() as db:
+    print(json.dumps([json.loads(r[0]) for r in db.execute('SELECT payload FROM events')]))
+'''
+    child = subprocess.run([sys.executable, '-X', 'utf8', '-c', script, str(batch_root), str(tmp_path/'batch')],
+                           capture_output=True, encoding='utf-8', timeout=30)
+    assert child.returncode == 0, child.stderr
+    events = json.loads(child.stdout)
+    assert len(events) == 1
+    assert 'NEVER-UPLOAD' not in child.stdout and 'private.invalid' not in child.stdout
+    c, auth, _ = env
+    token = auth.login('customer', PASSWORD, DEVICE, 'test', 'test')['access_token']
+    response = c.post('/api/v1/auth/diagnostics', headers={'Authorization':'Bearer '+token},
+                      json=dict(device_id=DEVICE,events=events))
+    assert response.status_code == 200, response.text
+    login(c)
+    result = account(c, usage_event_id=events[0]['production']['usage_event_id']).json()['events'][0]
+    assert result['production']['error_hint'] == 'single_reference_only'
+    assert result['status'] == 400 and result['production']['model'] == 'midjourney-v8.2'
+
+
 def test_diagnostics_page_filters_escapes_and_ignores_closed_results():
     from pathlib import Path
     import shutil
@@ -139,7 +215,9 @@ global.rows=[{username:'customer'}];global.esc=v=>String(v??'').replaceAll('<','
 global.date=v=>'time-'+v;
 global.api=async path=>{requests.push(path);if(deferred)return await new Promise(r=>deferred=r);
  return {total:51,events:[{at:1,received_at:2,source:'client',kind:'llm',operation:'<script>',duration_ms:15000,
- outcome:'error',category:'timeout',status:0,request_id:'<img>',device:'<svg>',version:'test'}]};};
+ outcome:'error',category:'timeout',status:0,request_id:'<img>',device:'<svg>',version:'test',
+ production:{model:'<img-model>',key_name:'NY-vale',stage:'submit',result_state:'unknown',
+ error_hint:'proxy_connection',usage_event_id:'usage-test',upstream_request_id:'supplier-test'}}]};};
 '''
     script += (Path(__file__).resolve().parents[1]/'studio_auth/web/diagnostics.js').read_text(encoding='utf-8')
     script += r'''
@@ -149,6 +227,10 @@ global.api=async path=>{requests.push(path);if(deferred)return await new Promise
  await tick();assert(stopped&&dialog.open);assert(requests[0].startsWith('users/customer/diagnostics?'));
  assert(element('#diagnostics-rows').innerHTML.includes('&lt;script&gt;'));
  assert(!element('#diagnostics-rows').innerHTML.includes('<script>'));
+ assert(element('#diagnostics-rows').innerHTML.includes('&lt;img-model&gt;'));
+ assert(element('#diagnostics-rows').innerHTML.includes('结果待确认'));
+ assert(element('#diagnostics-rows').innerHTML.includes('代理连接中断'));
+ assert(element('#diagnostics-rows').innerHTML.includes('supplier-test'));
  assert(element('#diagnostics-count').textContent.includes('51'));
  element('#diagnostics-next').onclick();await tick();assert(requests.at(-1).includes('page=2'));
  const form=element('#diagnostics-filter');form.fields.outcome='error';form.onsubmit({preventDefault(){}});
