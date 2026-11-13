@@ -160,7 +160,7 @@ def get(app, path, q):
     pj = project(root, cfg, check_disk=False) if incremental else project(root, cfg)
     if incremental:
         from core import project_snapshot
-        return project_snapshot.request(app, pj, cfg, force=q.get('force') == ['1'])
+        return project_snapshot.request(app, pj, cfg, force=q.get('force') == ['1'], refresh=q.get('refresh') == ['1'])
     if path == "/api/agent/project":
         data = A.view(pj)
         data["production"] = R.settings(pj, app.caps_of(cfg), cfg)

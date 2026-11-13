@@ -16,6 +16,13 @@ from . import local_timing as timing
 current = ContextVar('incremental_files', default=None)
 
 
+class ConcurrentChange(OSError):
+    """A coherent read was superseded by a writer; retry without discarding caches."""
+    def __init__(self, reason='input_changed'):
+        self.change_reason = reason
+        super().__init__('project changed during read: ' + reason)
+
+
 def signature(path):
     try:
         st = os.stat(path)
@@ -37,10 +44,14 @@ class Reader:
         token = current.set(self)
         try:
             yield self
+        except Exception:
+            # An interrupted scan has not established which cached files are
+            # obsolete. Preserve validated entries for the next attempt.
+            raise
+        else:
+            self.cache = {k: v for k, v in self.cache.items() if k in self.seen}
         finally:
             current.reset(token)
-            # Prune files no longer referenced by the active material/history.
-            self.cache = {k: v for k, v in self.cache.items() if k in self.seen}
 
     def read(self, path, default=None, *, text=False):
         key = (os.path.abspath(path), text)
@@ -59,11 +70,16 @@ class Reader:
             value = cached[1]
             timing.count('cache_hits')
         else:
-            with open(path, 'r', encoding='utf-8-sig') as f:
-                value = f.read().strip() if text else json.load(f)
+            try:
+                with open(path, 'r', encoding='utf-8-sig') as f:
+                    value = f.read().strip() if text else json.load(f)
+            except (FileNotFoundError, json.JSONDecodeError, UnicodeError) as exc:
+                if signature(path) != stamp:
+                    raise ConcurrentChange() from exc
+                raise
             timing.count('files_read')
             if signature(path) != stamp:
-                raise OSError('project changed during read')
+                raise ConcurrentChange()
         self.seen[key] = self.cache[key] = (stamp, value)
         return copy.deepcopy(value)
 

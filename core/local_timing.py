@@ -1,13 +1,19 @@
-"""Numeric-only local performance evidence; never accepts paths or user text."""
+"""Allowlisted local performance/failure evidence; never includes paths or user text."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
 import time
 
 STAGES = frozenset(('materials', 'references', 'outputs_scan', 'outputs_validate',
                     'history', 'capabilities', 'configuration', 'assemble_response',
-                    'lock_wait', 'json_encode', 'response_write'))
+                    'lock_wait', 'json_encode', 'response_write', 'consistency'))
 COUNTS = frozenset(('tasks', 'files_read', 'cache_hits', 'directories_scanned',
-                    'outputs_checked', 'outputs_reused', 'snapshot_hit'))
+                    'outputs_checked', 'outputs_reused', 'snapshot_hit', 'refresh_retries'))
+REASONS = frozenset(('input_changed', 'output_changed', 'publication_changed', 'file_missing',
+                     'access_denied', 'invalid_json', 'invalid_text', 'io_timeout', 'io_error',
+                     'validation_error', 'unexpected_error'))
+EXCEPTIONS = frozenset(('ConcurrentChange', 'FileNotFoundError', 'PermissionError', 'JSONDecodeError',
+                        'UnicodeError', 'TimeoutError', 'OSError', 'ValueError', 'Exception'))
 _current = ContextVar('local_timing', default=None)
 _stack = ContextVar('local_timing_stack', default=None)
 
@@ -21,7 +27,37 @@ def clean(value):
         if isinstance(source, dict):
             result[field] = {k: min(604800000, max(0, round(v))) for k, v in source.items()
                              if k in allowed and type(v) in (int, float) and 0 <= v <= 604800000}
+    failure = value.get('failure')
+    if isinstance(failure, dict):
+        safe = {k: v for k, allowed in (('stage', STAGES | {'unknown'}), ('reason', REASONS),
+                                        ('exception', EXCEPTIONS))
+                if isinstance(v := failure.get(k), str) and v in allowed}
+        for k in ('errno', 'winerror'):
+            v = failure.get(k)
+            if type(v) is int and 0 <= v <= 65535:
+                safe[k] = v
+        if safe:
+            result['failure'] = safe
     return result
+
+
+def record_failure(exc, stage='unknown'):
+    value = _current.get()
+    if value is None or 'failure' in value:
+        return
+    from .incremental_files import ConcurrentChange
+    if isinstance(exc, ConcurrentChange):
+        reason, name = exc.change_reason, 'ConcurrentChange'
+    else:
+        reason, name = 'unexpected_error', 'Exception'
+        for cls, code in ((FileNotFoundError, 'file_missing'), (PermissionError, 'access_denied'),
+                          (json.JSONDecodeError, 'invalid_json'), (UnicodeError, 'invalid_text'),
+                          (TimeoutError, 'io_timeout'), (OSError, 'io_error'), (ValueError, 'validation_error')):
+            if isinstance(exc, cls):
+                reason, name = code, cls.__name__
+                break
+    value['failure'] = clean({'failure': dict(stage=stage, reason=reason, exception=name,
+        errno=getattr(exc, 'errno', None), winerror=getattr(exc, 'winerror', None))})['failure']
 
 
 @contextmanager
@@ -45,6 +81,10 @@ def stage(name):
         stack.append(frame)
     try:
         yield
+    except Exception as exc:
+        # Nested stages retain the innermost failing stage.
+        record_failure(exc, name)
+        raise
     finally:
         elapsed = (time.perf_counter() - start) * 1000
         if stack is not None:

@@ -39,12 +39,21 @@ def test_project_loading_stale_status_and_manual_refresh(tmp_path):
         assert page.locator('#resource-tree').count() == 1
         assert '上次确认' in page.locator('#project-refresh').inner_text()
         page.locator('#project-refresh button').click()
-        page.wait_for_function("urls.at(-1).includes('force=1')")
+        page.wait_for_function("urls.at(-1).includes('refresh=1')")
+        assert 'force=1' not in page.evaluate('urls.at(-1)')
         page.evaluate("""async() => {
-          data.refresh={ready:true,state:'error',stale:true,checked_at:1800000000};
+          data.refresh={ready:true,state:'retrying',stale:true,checked_at:1800000000};
+          const previous=await testUI.loadProject('p',false,true);testUI.refreshProjectView(previous);
+        }""")
+        assert '自动重试' in page.locator('#project-refresh').inner_text()
+        assert page.locator('#project-refresh .is-error').count() == 0
+        assert not page.locator('[data-action="select-visible"]').is_disabled()
+        page.evaluate("""async() => {
+          data.refresh={ready:true,state:'error',stale:true,checked_at:1800000000,failure:{reason:'access_denied'}};
           const previous=await testUI.loadProject('p',false,true);testUI.refreshProjectView(previous);
         }""")
         assert '保留上次确认' in page.locator('#project-refresh').inner_text()
+        assert '访问被拒绝' in page.locator('#project-refresh').inner_text()
         assert page.locator('#resource-tree').count() == 1
         assert not page.locator('[data-action="select-visible"]').is_disabled()
         assert not errors, errors

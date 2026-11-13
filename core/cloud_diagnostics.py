@@ -99,6 +99,11 @@ def emit(owner, kind, operation, started, *, error=None, status=0, request_id=''
         return
     try:
         category, inferred = classify(error) if error is not None else ('none', 0)
+        if kind == 'local' and operation == '/api/agent/project/refresh' and isinstance(error, OSError):
+            from .incremental_files import ConcurrentChange
+            # A discarded read or a filesystem failure does not establish a
+            # network connection failure. Keep legacy server category values.
+            category = 'validation' if isinstance(error, ConcurrentChange) else 'timeout' if isinstance(error, TimeoutError) else 'unknown'
         if error is None and status >= 400:
             category = 'authentication' if status in (401, 403) else 'http'
         event = dict(event_id=str(uuid.uuid4()), at=int(time.time()), kind=kind, operation=operation,

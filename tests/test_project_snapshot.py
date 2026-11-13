@@ -10,7 +10,7 @@ import pytest
 
 from core import agent_projects as A, agent_runtime as R, local_timing as T, project_snapshot as P
 from core.executor import JobManager
-from core.incremental_files import Reader
+from core.incremental_files import ConcurrentChange, Reader
 from core.store import LOCK, read_json, write_json
 from server import agent_api
 from test_agent_workspace import pj, CAPS, plan_for, publish, image, resolve
@@ -63,6 +63,168 @@ def test_unchanged_material_reuses_json_and_image_validation(env):
     assert warm['counts']['outputs_reused'] == 2
     assert all(t['done'] and t['exists'] for t in second['tasks'])
     assert {'materials', 'references', 'outputs_scan', 'outputs_validate', 'history', 'capabilities'} <= warm['stages_ms'].keys()
+
+
+def test_manual_refresh_schedules_incremental_scan_without_rechecking_unchanged_images(env, monkeypatch):
+    pj, app, cfg = env
+    wait_view(app, pj, cfg)
+    entry = next(iter(P._entries.values()))
+    before = entry.checked_at
+    monkeypatch.setattr(R._checked, '__wrapped__', lambda *a: pytest.fail('unchanged image decoded again'))
+    agent_api.get(app, '/api/agent/project', {'root': [pj.root], 'incremental': ['1'], 'refresh': ['1']})
+    assert all(t['done'] for t in wait_view(app, pj, cfg)['tasks'])
+    assert entry.checked_at > before
+
+
+def test_manual_refresh_retries_failed_validation_even_when_metadata_is_unchanged(env, monkeypatch):
+    pj, app, cfg = env
+    real = R._checked.__wrapped__
+    checked = []
+    def temporarily_unreadable(path, *args):
+        return False if Path(path).name == 'asset0.png' else real(path, *args)
+    monkeypatch.setattr(R._checked, '__wrapped__', temporarily_unreadable)
+    first = wait_view(app, pj, cfg)
+    assert not first['tasks'][0]['done'] and first['tasks'][1]['done']
+    def recovered(path, *args):
+        checked.append(Path(path).name)
+        return real(path, *args)
+    monkeypatch.setattr(R._checked, '__wrapped__', recovered)
+    P.request(app, pj, cfg, refresh=True)
+    assert all(t['done'] for t in wait_view(app, pj, cfg)['tasks'])
+    assert checked == ['asset0.png'], 'good unchanged images must retain their cache'
+
+
+def test_output_change_keeps_prior_validations_for_retry(env, monkeypatch):
+    pj, app, cfg = env
+    entry = P.Entry()
+    real = R._checked.__wrapped__
+    changed = []
+    def validate(path, *args):
+        value = real(path, *args)
+        if Path(path).name == 'asset1.png' and not changed:
+            changed.append(path)
+            with open(path, 'ab') as out:
+                out.write(b'changed')
+        return value
+    monkeypatch.setattr(R._checked, '__wrapped__', validate)
+    with pytest.raises(ConcurrentChange):
+        built(entry, app, pj, cfg)
+    view, stats = built(entry, app, pj, cfg)
+    assert len(view['tasks']) == 2
+    assert stats['counts']['outputs_reused'] == stats['counts']['outputs_checked'] == 1
+
+
+def test_continuous_writes_retry_boundedly_keep_view_and_recover(env, monkeypatch):
+    pj, app, cfg = env
+    first = wait_view(app, pj, cfg)
+    entry = next(iter(P._entries.values()))
+    path = Path(pj.p('07_检查与记录', 'selections.json'))
+    real = entry.output_states
+    attempts = []
+    def external(*args):
+        result = real(*args)
+        attempts.append(1)
+        path.write_text(json.dumps({'asset0': bool(len(attempts) % 2), 'revision': len(attempts)}), encoding='utf-8')
+        return result
+    monkeypatch.setattr(entry, 'output_states', external)
+    P.request(app, pj, cfg, refresh=True)
+    deadline = time.monotonic()+3
+    while entry.running and time.monotonic() < deadline:
+        time.sleep(.01)
+    value = P.request(app, pj, cfg)
+    assert len(attempts) == 2 and not entry.running
+    assert value['tasks'] == first['tasks']
+    assert value['refresh']['state'] == 'retrying' and not entry.error
+    assert value['refresh']['failure'] == dict(stage='consistency', reason='input_changed', exception='ConcurrentChange')
+    assert value['refresh']['checked_at'] == first['refresh']['checked_at']
+    monkeypatch.setattr(entry, 'output_states', real)
+    P.request(app, pj, cfg, refresh=True)
+    recovered = wait_view(app, pj, cfg)
+    assert not recovered['tasks'][0]['selected']
+    assert not recovered['refresh']['failure']
+
+
+def test_one_concurrent_write_recovers_in_same_worker_without_force_revalidation(env, monkeypatch):
+    pj, app, cfg = env
+    first = wait_view(app, pj, cfg)
+    entry = next(iter(P._entries.values()))
+    real = entry.build
+    forces = []
+    def build(app, pj, cfg, force):
+        forces.append(force)
+        data = real(app, pj, cfg, force)
+        if len(forces) == 1:
+            raise ConcurrentChange('publication_changed')
+        return data
+    monkeypatch.setattr(entry, 'build', build)
+    P.request(app, pj, cfg, force=True)
+    recovered = wait_view(app, pj, cfg)
+    assert forces == [True, False]
+    assert recovered['tasks'] == first['tasks'] and not recovered['refresh']['failure']
+
+
+def test_refresh_click_during_active_read_joins_work_without_invalidating_it(env, monkeypatch):
+    pj, app, cfg = env
+    wait_view(app, pj, cfg)
+    entry = next(iter(P._entries.values()))
+    real = entry.build
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+    def build(*args):
+        calls.append(1)
+        entered.set()
+        assert release.wait(3)
+        return real(*args)
+    monkeypatch.setattr(entry, 'build', build)
+    P.request(app, pj, cfg, refresh=True)
+    try:
+        assert entered.wait(1)
+        generation = entry.generation
+        for _ in range(5):
+            assert P.request(app, pj, cfg, refresh=True)['tasks']
+        assert len(calls) == 1 and generation == entry.generation
+    finally:
+        release.set()
+    assert wait_view(app, pj, cfg)['tasks']
+
+
+def test_obsolete_worker_failure_cannot_mark_newer_view_as_error(env, monkeypatch):
+    pj, app, cfg = env
+    wait_view(app, pj, cfg)
+    entry = next(iter(P._entries.values()))
+    def obsolete(*args):
+        P.invalidate(pj.root)
+        raise PermissionError('private path')
+    monkeypatch.setattr(entry, 'build', obsolete)
+    assert P._slots.acquire(blocking=False)
+    P._work(entry, app, pj, cfg, None, entry.generation, False)
+    assert not entry.error and not entry.failure and entry.next_at == 0
+
+
+def test_reader_detects_replaced_invalid_json_and_preserves_cache_on_failed_cycle(tmp_path, monkeypatch):
+    import core.incremental_files as I
+    path = tmp_path/'state.json'
+    path.write_text('{"value":1}', encoding='utf-8')
+    other = tmp_path/'other.json'
+    other.write_text('{"value":2}', encoding='utf-8')
+    reader = Reader()
+    with reader.cycle():
+        reader.read(path)
+        reader.read(other)
+    real = I.json.load
+    def torn(f):
+        f.close()
+        path.write_text('{"value":3}', encoding='utf-8')
+        raise json.JSONDecodeError('private contents', 'private path', 0)
+    monkeypatch.setattr(I.json, 'load', torn)
+    with pytest.raises(ConcurrentChange):
+        with reader.cycle(force=True):
+            reader.read(path)
+    assert len(reader.cache) == 2
+    monkeypatch.setattr(I.json, 'load', real)
+    with reader.cycle():
+        assert reader.read(path) == {'value': 3}
+    assert len(reader.cache) == 1
 
 
 def test_external_replace_delete_and_force_only_revalidate_affected_output(env):

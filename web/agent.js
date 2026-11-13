@@ -84,8 +84,8 @@ function durationsOf(pid,model) {
 function safe(fn) {return (...a)=>Promise.resolve().then(()=>fn(...a)).catch(e=>notice(e.message,true));}
 async function reloadBoot() {S.boot=await api('bootstrap');S.provider ||= S.boot.capabilities[0]?.id||'';picker();}
 function picker() {$('#project-picker').innerHTML=option('','选择项目',S.root)+S.boot.projects.map(p=>option(p.root,p.title,S.root)).join('');}
-async function loadProject(root=S.root,paint=true,background=false,force=false) {
- if(!root)return; const seq=background?S.request:++S.request;const data=await get('project',{root,incremental:'1',...(force?{force:'1'}:{})});
+async function loadProject(root=S.root,paint=true,background=false,refresh=false) {
+ if(!root)return; const seq=background?S.request:++S.request;const data=await get('project',{root,incremental:'1',...(refresh?{refresh:'1'}:{})});
  if(seq!==S.request || root!==S.root)return;
  if(background&&($('#dialog').open||document.activeElement?.matches('input,select,textarea')||!['production','handoff','outputs'].includes(S.page)))return;
  const previous=S.data;
@@ -152,7 +152,8 @@ function renderRefreshStatus(){
  if(!['handoff','production','outputs'].includes(S.page)||!S.data?.refresh){box?.remove();return;}
  if(!box){box=document.createElement('div');box.id='project-refresh';box.setAttribute('role','status');main.prepend(box);}
  const r=S.data.refresh,when=r.checked_at?new Date(r.checked_at*1000).toLocaleTimeString():'';
- const text=r.state==='error'?'后台读取失败，项目文件可能暂时不可访问。保留上次确认的状态，请检查共享盘后刷新。':r.stale?'当前显示上次确认的状态，后台正在重新检查。':r.ready?(r.state==='refreshing'?'后台正在检查文件变化；页面可继续操作。':'项目状态已确认。'):'正在后台读取项目，请稍候。';
+ const reasons={file_missing:'项目目录或必要文件暂时找不到，请检查文件位置和共享盘连接。',access_denied:'项目文件访问被拒绝，请检查共享盘权限或文件占用。',invalid_json:'项目数据文件格式不完整或无效，请检查最近写入的材料。',invalid_text:'项目文本编码无效，请检查最近写入的材料。',io_timeout:'读取项目文件超时，请检查共享盘连接。',io_error:'项目文件读取失败，请检查共享盘连接和访问权限。',validation_error:'项目数据校验未通过，请查看请求诊断。'};
+ const text=r.state==='retrying'?(r.ready?'项目文件正在更新，保留上次确认的状态并自动重试；页面可继续操作。':'项目文件正在更新，正在自动重试读取。'):r.state==='error'?`后台读取失败。${reasons[r.failure?.reason]||'请查看请求诊断中的失败阶段和原因。'}${r.ready?'保留上次确认的状态。':''}`:r.stale?'当前显示上次确认的状态，后台正在重新检查。':r.ready?(r.state==='refreshing'?'后台正在检查文件变化；页面可继续操作。':'项目状态已确认。'):'正在后台读取项目，请稍候。';
  updateHTML(box,`<div class="rv-notice rv-row ${r.state==='error'?'is-error':''}"><span>${esc(text)}${when?' 上次确认：'+esc(when):''}</span>${btn('立即刷新','refresh')}</div>`);
 }
 function projects() {

@@ -19,8 +19,11 @@
  const labels={auth:'登录服务',llm:'LLM 调用',provider:'生产任务',local:'本地操作',
    none:'—',dns:'DNS 解析失败',tls:'TLS / 证书错误',timeout:'超时',connection:'连接失败',http:'HTTP 错误',
    authentication:'认证拒绝',validation:'响应或参数格式异常',cancelled:'已取消',unknown:'未分类错误'};
- const timingLabels={materials:'材料与版本',references:'音视频引用',outputs_scan:'产物目录扫描',outputs_validate:'产物内容校验',history:'历史批次',capabilities:'模型能力',configuration:'项目配置',assemble_response:'响应组装',lock_wait:'锁等待',json_encode:'JSON 编码',response_write:'响应发送',tasks:'任务数',files_read:'实际文件读取',cache_hits:'文件缓存命中',directories_scanned:'目录扫描',outputs_checked:'产物重新校验',outputs_reused:'产物校验复用',snapshot_hit:'快照命中'};
- function timing(e){if(!e.timing)return '';return '<details><summary>分阶段耗时 / 文件访问</summary>'+Object.entries(e.timing.stages_ms||{}).map(([k,v])=>`<div>${esc(timingLabels[k]||k)}：${(v/1000).toFixed(3)} 秒</div>`).join('')+Object.entries(e.timing.counts||{}).map(([k,v])=>`<div>${esc(timingLabels[k]||k)}：${esc(v)}</div>`).join('')+'<small>后台刷新与页面请求分别记录；阶段不包含服务商生成耗时。</small></details>';}
+ const timingLabels={materials:'材料与版本',references:'音视频引用',outputs_scan:'产物目录扫描',outputs_validate:'产物内容校验',history:'历史批次',capabilities:'模型能力',configuration:'项目配置',consistency:'读取一致性检查',assemble_response:'响应组装',lock_wait:'锁等待',json_encode:'JSON 编码',response_write:'响应发送',tasks:'任务数',files_read:'实际文件读取',cache_hits:'文件缓存命中',directories_scanned:'目录扫描',outputs_checked:'产物重新校验',outputs_reused:'产物校验复用',snapshot_hit:'快照命中',refresh_retries:'并发变化重试'};
+ const localReasons={input_changed:'读取期间项目文件发生变化',output_changed:'校验期间产物发生变化',publication_changed:'读取期间材料版本切换',file_missing:'项目目录或必要文件找不到',access_denied:'文件访问被拒绝',invalid_json:'JSON 文件格式无效',invalid_text:'文本编码无效',io_timeout:'文件读取超时',io_error:'文件读写错误',validation_error:'项目数据校验失败',unexpected_error:'未预期的本地错误'};
+ function timing(e){if(!e.timing)return '';const f=e.timing.failure;
+   const failure=f?`<div>${e.outcome==='success'?'重试前原因':'本地读取原因'}：${esc(localReasons[f.reason]||'未分类')}；阶段：${esc(timingLabels[f.stage]||'未采集')}${['errno','winerror'].filter(k=>Number.isInteger(f[k])&&f[k]>=0&&f[k]<=65535).map(k=>`；${k}=${f[k]}`).join('')}</div>`:'';
+   return failure+'<details><summary>分阶段耗时 / 文件访问</summary>'+Object.entries(e.timing.stages_ms||{}).map(([k,v])=>`<div>${esc(timingLabels[k]||k)}：${(v/1000).toFixed(3)} 秒</div>`).join('')+Object.entries(e.timing.counts||{}).map(([k,v])=>`<div>${esc(timingLabels[k]||k)}：${esc(v)}</div>`).join('')+'<small>后台刷新与页面请求分别记录；阶段不包含服务商生成耗时。</small></details>';}
  globalThis.studioLocalTiming=timing;
  async function refresh(){
    const ticket=++generation,params=new URLSearchParams(new FormData(form));params.set('page',String(page));

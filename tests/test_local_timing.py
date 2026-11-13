@@ -64,11 +64,72 @@ def test_background_disk_failure_is_not_reported_as_an_http_failure(recorder):
     _, event = queue.get_nowait()
     assert event['outcome'] == 'error' and event['status'] == 0
     assert event['operation'].endswith('/refresh') and 'private-path' not in json.dumps(event)
+    assert event['category'] == 'unknown'
+    assert event['timing']['failure']['reason'] == 'io_error'
+
+
+@pytest.mark.parametrize('error,reason,category', [
+    (PermissionError(13, 'secret-path-and-key'), 'access_denied', 'unknown'),
+    (FileNotFoundError(2, 'secret-path-and-key'), 'file_missing', 'unknown'),
+    (TimeoutError('secret-path-and-key'), 'io_timeout', 'timeout'),
+    (json.JSONDecodeError('secret-path-and-key', 'secret-path-and-key', 0), 'invalid_json', 'validation'),
+])
+def test_background_failures_report_innermost_stage_without_private_text(recorder, error, reason, category):
+    from core import project_snapshot as P
+    manager, queue = recorder
+    entry = P.Entry()
+    def build(*args):
+        with T.stage('materials'):
+            with T.stage('outputs_scan'):
+                raise error
+    entry.build = build
+    assert P._slots.acquire(blocking=False)
+    P._work(entry, None, None, {}, D.identity(manager), 0, False)
+    _, event = queue.get_nowait()
+    assert event['category'] == category and event['outcome'] == 'error'
+    assert event['timing']['failure']['stage'] == 'outputs_scan'
+    assert event['timing']['failure']['reason'] == reason
+    assert 'secret-path-and-key' not in json.dumps(event)
+    assert entry.error and not entry.retrying
+
+
+@pytest.mark.parametrize('recovers', [True, False])
+def test_retry_diagnostics_distinguish_races_from_connection_errors(recorder, recovers):
+    from core import project_snapshot as P
+    from core.incremental_files import ConcurrentChange
+    manager, queue = recorder
+    entry = P.Entry()
+    calls = []
+    def build(*args):
+        calls.append(1)
+        if len(calls) == 1 or not recovers:
+            with T.stage('consistency'):
+                raise ConcurrentChange()
+        return {'tasks': []}
+    entry.build = build
+    assert P._slots.acquire(blocking=False)
+    P._work(entry, None, None, {}, D.identity(manager), 0, False)
+    _, event = queue.get_nowait()
+    assert len(calls) == 2
+    assert event['category'] == ('none' if recovers else 'validation')
+    assert event['outcome'] == ('success' if recovers else 'error')
+    assert event['timing']['failure'] == dict(stage='consistency', reason='input_changed', exception='ConcurrentChange')
+    assert event['timing']['counts']['refresh_retries'] == 1
+    assert not entry.error and entry.retrying == (not recovers)
+
+
+def test_failure_cleaning_rejects_user_text_and_unbounded_codes():
+    assert T.clean({'failure': {'stage': 'secret-path', 'reason': '<script>', 'exception': 'api-key',
+                               'errno': True, 'winerror': 999999, 'path': 'secret-path'}}).get('failure') is None
+    assert T.clean({'failure': {'stage': 'history', 'reason': 'io_error', 'exception': 'OSError',
+                               'errno': 13, 'winerror': 5, 'message': 'secret'}})['failure'] == {
+        'stage': 'history', 'reason': 'io_error', 'exception': 'OSError', 'errno': 13, 'winerror': 5}
 
 
 def test_old_server_optional_field_fallback_keeps_local_evidence(recorder):
     manager, queue = recorder
-    data = {'event_id': 'timed', 'timing': {'stages_ms': {'materials': 1200}, 'counts': {'files_read': 2}}}
+    data = {'event_id': 'timed', 'timing': {'stages_ms': {'consistency': 1200}, 'counts': {'files_read': 2},
+            'failure': {'stage': 'consistency', 'reason': 'input_changed', 'exception': 'ConcurrentChange'}}}
     with D.connect(manager._diagnostics_dir) as db:
         db.execute('INSERT INTO diagnostics(owner,at,payload) VALUES(?,?,?)',
                    (manager.user['id'], int(time.time()), json.dumps(data)))

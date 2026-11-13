@@ -8,12 +8,13 @@ from collections import OrderedDict
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import threading
 import time
 
 from . import agent_projects as A, agent_runtime as R, cloud_diagnostics as D
 from . import diagnose, local_timing as timing
-from .incremental_files import Reader, signature
+from .incremental_files import ConcurrentChange, Reader, signature
 from .store import read_json
 
 INTERVAL = 5
@@ -40,6 +41,8 @@ class Entry:
         self.next_at = 0
         self.running = False
         self.error = False
+        self.retrying = False
+        self.failure = {}
         self.generation = 0
         self.force = False
         self.rerun = False
@@ -110,8 +113,11 @@ class Entry:
                     timing.count('outputs_checked')
                     after = signature(path)
                     if after is None or after[:3] != stamp:
-                        raise OSError('output changed during validation')
+                        raise ConcurrentChange('output_changed')
                 cached[rel] = (stamp, done)
+                # Keep verified progress even if another output changes later.
+                # The displayed view is still swapped only after all checks pass.
+                self.outputs[rel] = cached[rel]
                 states[rel] = (done, exists)
             self.outputs = cached
         timing.count('tasks', len(rows))
@@ -119,10 +125,10 @@ class Entry:
 
     def build(self, app, pj, cfg, force):
         with timing.stage('materials'):
-            if not Path(pj.root).is_dir():
-                raise OSError('project unavailable')
+            if not stat.S_ISDIR(Path(pj.root).stat().st_mode):
+                raise FileNotFoundError('project unavailable')
             if signature(pj.meta_path) is None:
-                raise OSError('project metadata unavailable')
+                raise FileNotFoundError('project metadata unavailable')
         with self.reader.cycle(force):
             with timing.stage('materials'):
                 docs = [pj.p('00_项目说明', n) for n in
@@ -135,7 +141,7 @@ class Entry:
                     self.contract_stamp = [signature(p) for p in docs]
                 publication = self.publication_view(pj, force)
                 if publication.get('tasks_path') and signature(A.inside(pj.root, publication['tasks_path'])) is None:
-                    raise OSError('accepted material unavailable')
+                    raise FileNotFoundError('accepted material unavailable')
                 pointer = pj.p('07_检查与记录', 'active-plan.json')
                 before = signature(pointer)
                 data = A.view(pj, publication=publication,
@@ -162,13 +168,13 @@ class Entry:
                             data['jobs'].append(dict(id=folder.name, kind='production', status='interrupted',
                                 finished=0, total=len(snap.get('tasks', [])), elapsed=0, items={},
                                 logs=['上次进程结束前未保存完成回执，请核查已有产物与服务商状态后补产。']))
-            with timing.stage('materials'):
+            with timing.stage('consistency'):
                 if before != signature(pointer):
-                    raise OSError('active publication changed during refresh')
+                    raise ConcurrentChange('publication_changed')
                 # Verify all mutable JSON inputs as a group before swapping the view.
                 for (path, _), (stamp, _) in self.reader.seen.items():
                     if signature(path) != stamp:
-                        raise OSError('project inputs changed during refresh')
+                        raise ConcurrentChange()
             return data
 
 
@@ -177,21 +183,41 @@ def _work(entry, app, pj, cfg, owner, generation, force):
     try:
         with timing.collect() as evidence:
             try:
-                data = entry.build(app, pj, cfg, force)
-                with _lock:
-                    if generation == entry.generation:
-                        entry.data = data
-                        entry.checked_at = time.time()
-                        entry.error = False
-            except Exception as exc:
-                error = exc
-                with _lock:
-                    entry.error = True
+                # One immediate retry reuses work already verified on a slow
+                # drive. Persistent writes wait for the next poll, never spin.
+                previous_failure = None
+                for attempt in range(2):
+                    evidence.pop('failure', None)
+                    try:
+                        data = entry.build(app, pj, cfg, force and attempt == 0)
+                        with _lock:
+                            if generation == entry.generation:
+                                entry.data = data
+                                entry.checked_at = time.time()
+                                entry.error = entry.retrying = False
+                                entry.failure = {}
+                        if previous_failure:
+                            evidence['failure'] = previous_failure
+                        break
+                    except Exception as exc:
+                        timing.record_failure(exc)
+                        changed = isinstance(exc, ConcurrentChange)
+                        with _lock:
+                            current = generation == entry.generation
+                            if current:
+                                entry.error, entry.retrying = not changed, changed
+                                entry.failure = evidence['failure']
+                        if changed and current and attempt == 0:
+                            previous_failure = evidence['failure']
+                            timing.count('refresh_retries')
+                            continue
+                        error = exc
+                        break
             finally:
                 with _lock:
                     entry.running = False
                     entry.next_at = time.monotonic() + INTERVAL if generation == entry.generation and not entry.rerun else 0
-            if error or force or time.monotonic()-started >= 1 or time.monotonic()-entry.reported_at >= 60:
+            if error or force or evidence.get('failure') or time.monotonic()-started >= 1 or time.monotonic()-entry.reported_at >= 60:
                 entry.reported_at = time.monotonic()
                 D.emit(owner, 'local', '/api/agent/project/refresh', started,
                        error=error, timing=evidence)
@@ -199,7 +225,7 @@ def _work(entry, app, pj, cfg, owner, generation, force):
         _slots.release()
 
 
-def request(app, pj, cfg, *, force=False):
+def request(app, pj, cfg, *, force=False, refresh=False):
     owner = D.identity()
     # Settings and diagnostics remain account-bound, even on a shared project.
     key = (os.path.normcase(pj.root), owner[0] if owner else '')
@@ -220,6 +246,13 @@ def request(app, pj, cfg, *, force=False):
             entry.force = True
             entry.next_at = 0
             entry.generation += 1
+        elif refresh and not entry.running:
+            # Ordinary refresh schedules an incremental scan. Repeated clicks
+            # join an ongoing scan instead of invalidating it or its caches.
+            # A previous failed image check may have been a transient open error
+            # with unchanged metadata. Retain only successful validations here.
+            entry.outputs = {rel: value for rel, value in entry.outputs.items() if value[1]}
+            entry.next_at = 0
         if not entry.running and time.monotonic() >= entry.next_at and _slots.acquire(blocking=False):
             entry.running = True
             entry.rerun = False
@@ -228,8 +261,9 @@ def request(app, pj, cfg, *, force=False):
                              entry.generation, do_force), daemon=True, name='studio-project-refresh').start()
         data = entry.data
         refresh = dict(ready=data is not None, checked_at=entry.checked_at,
-                       state='error' if entry.error else 'refreshing' if entry.running or entry.next_at == 0 else 'ready',
-                       stale=entry.error or entry.rerun or entry.force or bool(entry.checked_at and time.time()-entry.checked_at > INTERVAL*3))
+                       state='error' if entry.error else 'retrying' if entry.retrying else 'refreshing' if entry.running or entry.next_at == 0 else 'ready',
+                       failure=dict(entry.failure),
+                       stale=entry.error or entry.retrying or entry.rerun or entry.force or bool(entry.checked_at and time.time()-entry.checked_at > INTERVAL*3))
     finally:
         _lock.release()
     with timing.stage('assemble_response'):
