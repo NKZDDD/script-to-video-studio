@@ -113,7 +113,7 @@ out = COLLECT(gui, cli, a.binaries, a.datas, name='Respect-Studio')
                "url": "https://login.respect.chat/downloads/" + output.name,
                "sha256": checksum, "bytes": output.stat().st_size,
                "build_sha256": build_hash, "mandatory": False,
-               "notes": "修复普通刷新反复全量校验图片的问题，复用已通过且未变化的产物校验，重新检查变化或此前未通过的文件。读取期间文件发生变化时自动重试，保留上次确认的页面状态；真实读取错误单独提示。新增失败阶段、原因、系统错误码与重试次数，配套服务端 1.13.4 可查看完整诊断。保留生产前真实文件校验、配置、项目、Key 和已有产物。推荐更新，可跳过；无需更换服务商适配包。"}
+               "notes": "优化查看生产计划和开始生产：仅检查选中任务及其依赖，同次操作复用提示词与参考文件读取，减少共享盘重复访问；启动准备和任务快照写入不再长时间占用全局锁。保留生产前真实文件检查、材料变更检查和重复启动保护，增加启动入口分阶段耗时上报。保留配置、项目、Key 和已有产物。推荐更新，可跳过；无需更换服务商适配包或升级服务端。"}
     (build / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding="utf-8")
     output.with_suffix(".exe.sha256").write_text(checksum + "  " + output.name + "\n", encoding="ascii")
     print(json.dumps(release, ensure_ascii=False))
