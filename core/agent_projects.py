@@ -427,7 +427,9 @@ def _scan(pj: Project, *, background=False) -> dict:
         active = read_json(pj.p("07_检查与记录", "active-plan.json"), {})
         errors = []
         root = Path(pj.p("03_提示词", "releases"))
-        revisions = sorted((p.name for p in root.glob("r*") if (p / "READY.json").is_file() and re.fullmatch(r"r\d{4,}", p.name)), key=lambda s: int(s[1:]))
+        revisions = sorted((p.name for p in root.glob("r*") if re.fullmatch(r"r\d{4,}", p.name)
+                            and (not active.get('revision') or int(p.name[1:]) > int(active['revision'][1:]))
+                            and (p / "READY.json").is_file()), key=lambda s: int(s[1:]))
         for revision in revisions:
             if active.get("revision") and int(revision[1:]) <= int(active["revision"][1:]):
                 continue

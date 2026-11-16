@@ -13,11 +13,13 @@ from .apiutil import _wrong_kind, _incomplete_image, MIN_BYTES, MEDIA_IMAGE
 from .executor import GATE, Job, run_batch
 from .store import LOCK, read_json, read_text, write_json, write_text
 from .local_timing import timed_lock
+from .local_timing import stage, count
+from . import production_preflight as preflight
 from .video_duration import positive_seconds, protocol_note, validate_override
 
 
 @lru_cache(maxsize=4096)
-def _checked(path: str, size: int, modified: int) -> bool:
+def _checked(path: str, size: int, modified: int, identity=None) -> bool:
     try:
         if size < MIN_BYTES or _wrong_kind(path) or _incomplete_image(path):
             return False
@@ -76,7 +78,7 @@ def valid_output(path: str) -> bool:
     try:
         p = Path(path)
         st = p.stat()
-        return _checked(str(p), st.st_size, st.st_mtime_ns)
+        return _checked(str(p), st.st_size, st.st_mtime_ns, (st.st_ctime_ns, st.st_ino))
     except OSError:
         return False
 
@@ -155,16 +157,29 @@ def validate_settings(value: dict, caps: list) -> dict:
     return out
 
 
-def preview(pj, cfg: dict, caps: list, resolve_cfg, only=None, running=None, *, _settings=None, _routes=True) -> dict:
-    data = A.view(pj)
-    rows = data["tasks"]
-    saved = _settings if _settings is not None else settings(pj, caps, cfg)
+def preview(pj, cfg: dict, caps: list, resolve_cfg, only=None, running=None) -> dict:
+    with preflight.Inputs(pj).reading() as inputs:
+        result = _preview(pj, cfg, caps, resolve_cfg, only, running, inputs=inputs)
+        inputs.verify()
+        return result
+
+
+def _preview(pj, cfg, caps, resolve_cfg, only=None, running=None, *, inputs, _settings=None, _routes=True):
+    data = inputs.load()
+    # Each fallback may change model parameters; never mutate the shared material.
+    rows = copy.deepcopy(data["tasks"])
+    with stage('configuration'):
+        saved = _settings if _settings is not None else settings(pj, caps, cfg)
+        inputs.capture_controls()
     wanted = set(only) if only is not None else {t["key"] for t in rows if t["selected"]}
     if wanted - {t["key"] for t in rows}:
         raise ValueError("所选任务已变化，请刷新")
     running = running or {}
     selected = [t for t in rows if t["key"] in wanted]
-    done = {t["key"] for t in rows if valid_output(str(A.inside(pj.root, t["output"])))}
+    bykey = {t['key']: t for t in rows}
+    done = {t["key"] for t in selected if inputs.output(t["output"])[0]}
+    if _routes:
+        count('tasks', len(selected))
     elsewhere = [t["key"] for t in selected if t["key"] not in done and t["key"] in running]
     todo = [t for t in selected if t["key"] not in done and t["key"] not in running]
     coming = wanted | set(running)
@@ -175,6 +190,7 @@ def preview(pj, cfg: dict, caps: list, resolve_cfg, only=None, running=None, *, 
             kind = t["kind"]
             pending = submitted.load(pj.root, t["output"])
             if pending:
+                t['submitted'] = {k: pending.get(k, '') for k in ('task_id', 'provider', 'submitted_at')}
                 row = saved[kind]
                 # Existing IDs always use their recorded provider; changing the next provider is allowed.
                 if kind not in pcs:
@@ -186,20 +202,22 @@ def preview(pj, cfg: dict, caps: list, resolve_cfg, only=None, running=None, *, 
                 # 取回已生成结果不依赖当前提示词、参考图、模型是否仍可新建。
                 continue
             for dep in t["dependencies"]:
+                if dep not in coming and dep not in done and inputs.output(bykey[dep]['output'])[0]:
+                    done.add(dep)
                 if dep not in coming and dep not in done:
                     raise ValueError(f"缺少勾选的上游：{dep}（可点“补选依赖”）")
             for r in A.references(t):
                 rel = r.get("file_ref") or r.get("url") or ""
                 if rel.startswith(("http://", "https://")) and data["publication"].get("legacy"):
                     continue
-                target = A.inside(pj.root, rel)
-                if not valid_output(str(target)) and not any(x["output"] == rel and x["key"] in coming for x in rows):
+                if not inputs.output(rel)[0] and not any(x["output"] == rel and x["key"] in coming for x in rows):
                     raise ValueError(f"缺失或无效参考图：{rel}")
-            dest = A.inside(pj.root, t["output"])
-            if dest.exists() and not valid_output(str(dest)):
+            valid, exists = inputs.output(t["output"])
+            if exists and not valid:
                 raise ValueError("目标文件已存在但校验失败，请先备份移走或手动替换，避免误跳过")
-            if not read_text(str(A.inside(pj.root, t["prompt_ref"]))).strip():
-                raise ValueError("提示词为空")
+            with stage('materials'):
+                if not read_text(str(inputs.path(t["prompt_ref"]))).strip():
+                    raise ValueError("提示词为空")
             row = saved[kind]
             media = "video" if kind == "video" else "image"
             cap = capmap.get(row["provider"], {}).get(media, {})
@@ -286,7 +304,7 @@ def preview(pj, cfg: dict, caps: list, resolve_cfg, only=None, running=None, *, 
             for index, backup in enumerate(row.get('fallbacks') or [], 1):
                 variants = copy.deepcopy(saved)
                 variants[kind] = dict(backup, concurrency=row['concurrency'])
-                candidate = preview(pj, cfg, caps, resolve_cfg, only=list(wanted), running=running,
+                candidate = _preview(pj, cfg, caps, resolve_cfg, only=list(wanted), running=running, inputs=inputs,
                                     _settings=variants, _routes=False)
                 failures = [b for b in candidate['blocked'] if b['key'] in keys]
                 blocked.extend(dict(b, reason=f'备用 {index}：{b["reason"]}') for b in failures)
@@ -334,9 +352,10 @@ class ChildJob(Job):
 
 def start(pj, cfg, caps, resolve_cfg, jobs, only=None, expected_revision=None, llm_factory=None):
     """`llm_factory` 只用在一件事上：被审核拒绝时改写提示词再重发（见 soften.py）。"""
-    with timed_lock(LOCK):
+    with preflight.starting(pj.root), preflight.Inputs(pj).reading() as inputs:
         others = busy(jobs, pj.root)
-        result = preview(pj, cfg, caps, resolve_cfg, only, running=others)
+        result = _preview(pj, cfg, caps, resolve_cfg, only, running=others, inputs=inputs)
+        inputs.verify()
         if expected_revision is not None and result["revision"] != expected_revision:
             raise ValueError("计划已更新，请重新预览生产范围")
         if result["blocked"]:
@@ -360,21 +379,37 @@ def start(pj, cfg, caps, resolve_cfg, jobs, only=None, expected_revision=None, l
                     resume_configs[key] = resolve_cfg(cfg, {'provider': key[1], 'model': key[2], '_resume_only': True}, media)
         settings_ = result["_settings"]
         job = jobs.create("production", len(tasks), sum(settings_[k]["concurrency"] for k in result["_providers"]),
-                          project_root=pj.root, project_name=pj.meta().get("title", ""))
+                          project_root=pj.root, project_name=inputs.data['meta'].get("title", ""))
         job.max_retry = retries(cfg)
         directory = f"07_检查与记录/jobs/{job.id}"
-        # Freeze prompt bytes now. Editing releases or selections cannot change this job.
-        for i, t in enumerate(tasks):
-            if not t.get("resume_only"):
-                text = read_text(str(A.inside(pj.root, t["prompt_ref"])))
-                t["prompt_ref"] = f"{directory}/prompts/{i:05}.txt"
-                write_text(str(A.inside(pj.root, t["prompt_ref"])), text)
+        # Reserve every task before any slow snapshot write; competing starts
+        # cannot submit the same work, and users can see/cancel preparation.
+        for t in tasks:
             job.set_item(t["key"], state="pending")
-        write_json(pj.p(*directory.split("/"), "snapshot.json"),
-                   {"revision": result["revision"], "tasks": tasks, "settings": settings_, "created_at": time.time()})
-        # 已经交出去的这一批取消勾选：再点一次「开始生产」不会把同一批重新提交，
-        # 失败了要重做也得人自己再勾上。
-        A.select(pj, {k: False for k in result["keys"]})
+        try:
+            with stage('materials'):
+                # Reuse the exact text validated during this start, not a second
+                # disk read that could mix old material with an edited prompt.
+                for i, t in enumerate(tasks):
+                    if not t.get("resume_only"):
+                        text = read_text(str(inputs.path(t["prompt_ref"])))
+                        t["prompt_ref"] = f"{directory}/prompts/{i:05}.txt"
+                        write_text(str(inputs.path(t["prompt_ref"])), text)
+                preflight.write_job_snapshot(pj.p(*directory.split("/"), "snapshot.json"),
+                    {"revision": result["revision"], "tasks": tasks, "settings": settings_, "created_at": time.time()})
+            inputs.verify()
+            with timed_lock(LOCK):
+                inputs.verify(controls_only=True)
+                if job.cancelled:
+                    raise ValueError('准备生产已取消，尚未提交生成任务')
+                # Only the final shared selection update holds the store lock.
+                A.select(pj, {k: False for k in result["keys"]})
+        except Exception as exc:
+            for t in tasks:
+                job.set_item(t['key'], state='cancelled' if job.cancelled else 'failed', msg=str(exc))
+            job.status = 'cancelled' if job.cancelled else 'error'
+            job.finished_at = time.time()
+            raise
         children, threads = [], []
         bykey = {t["key"]: t for t in tasks}
 

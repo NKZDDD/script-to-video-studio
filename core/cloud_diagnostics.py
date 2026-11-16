@@ -266,6 +266,7 @@ def local_request(fn):
         route = urlsplit(self.path).path
         # Local commands/plans, not thumbnail reads, status polling or filesystem paths.
         basic = route in {'/api/agent/selections', '/api/agent/plan', '/api/agent/preview',
+                          '/api/agent/start',
                           '/api/agent/project', '/api/agent/dependencies',
                           '/api/agent/assemble-plan', '/api/agent/assemble/specs', '/api/agent/assemble'}
         selected = basic or route in {'/api/agent/'+name for name in (

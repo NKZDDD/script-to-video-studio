@@ -36,7 +36,7 @@ def test_timings_are_recorded_without_project_paths(recorder):
     assert 'secret-path' not in json.dumps(event)
 
 
-@pytest.mark.parametrize('route', ['assemble-plan', 'assemble/specs', 'assemble'])
+@pytest.mark.parametrize('route', ['assemble-plan', 'assemble/specs', 'assemble', 'start'])
 def test_assembly_reads_and_submission_upload_basic_timings(recorder, route):
     manager, queue = recorder
     class Handler:

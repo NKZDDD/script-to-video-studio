@@ -515,13 +515,14 @@ def _post(app, path, body):
         if not isinstance(keys, list) or not keys or any(not isinstance(k, str) or not k for k in keys):
             raise ValueError("请勾选需要重新抽卡的已完成任务")
         keys = list(dict.fromkeys(keys))
-        with LOCK:
-            if set(keys) & R.busy(app.JOBS, pj.root).keys():
-                raise ValueError("所选任务正在生成，等它结束再重新抽卡")
-            if pj.meta().get("archived"):
-                raise ValueError("请先恢复归档项目")
-            previous = A.selections(pj, A.task_rows(pj.tasks(), legacy=True))
-            moved = assemble.reroll_many(pj, keys)
+        with R.preflight.starting(pj.root):
+            with LOCK:
+                if set(keys) & R.busy(app.JOBS, pj.root).keys():
+                    raise ValueError("所选任务正在生成，等它结束再重新抽卡")
+                if pj.meta().get("archived"):
+                    raise ValueError("请先恢复归档项目")
+                previous = A.selections(pj, A.task_rows(pj.tasks(), legacy=True))
+                moved = assemble.reroll_many(pj, keys)
             try:
                 started = R.start(pj, cfg, caps, app.resolve_provider_cfg, app.JOBS, keys,
                                   llm_factory=llm_factory(app, cfg))
@@ -529,9 +530,10 @@ def _post(app, path, body):
                     reasons = "；".join(b["reason"] for b in started.get("blocked") or []) or started.get("message", "")
                     raise ValueError("没有开始重新生成，原产物已放回原处：" + reasons)
             except Exception:
-                for row in reversed(moved):
-                    assemble.undo_reroll(pj, row["key"], row["backup"])
-                A.select(pj, {key: previous[key] for key in keys})
+                with LOCK:
+                    for row in reversed(moved):
+                        assemble.undo_reroll(pj, row["key"], row["backup"])
+                    A.select(pj, {key: previous[key] for key in keys})
                 raise
             return {"ok": True, "job_id": started["job_id"], "items": moved,
                     **({"backup": moved[0]["backup"]} if "keys" not in body else {})}
