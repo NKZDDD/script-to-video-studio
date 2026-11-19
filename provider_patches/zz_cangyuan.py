@@ -3,14 +3,22 @@
 公共模型名决定通道；size 表示画幅或像素，不擅自改名切换计费档。
 参考图使用 HTTPS images JSON，异步查询沿用创建端点。
 """
+import base64
+import binascii
 import copy
+import hashlib
 import os
 import re
+from contextlib import nullcontext
+
+import requests
 
 from core.apiutil import ApiError, extract_image_items, extract_task_id
 from core.providers.base import Provider
 
-PATCH_VERSION = '20261119.1'
+PATCH_VERSION = '20261119.3'
+NATIVE_UPLOAD_MODEL = 'doubao-seedream-5-5-261028'
+UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 R10 = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9']
 R8 = [v for v in R10 if v not in ('5:4', '4:5')]
 R7 = [v for v in R8 if v != '21:9']
@@ -213,7 +221,7 @@ MODEL_PROFILES = {'Midjourney-v8.1': {'options': {'sizes': ['1:1',
                                             'refs_unlimited': False,
                                             'resolutions': [],
                                             'resolution_mode': 'model',
-                                            'ref_mode': 'url',
+                                            'ref_mode': 'data_uri',
                                             'ref_max_bytes': 9500000},
                                 'params': {'background': {'type': 'string',
                                                           'enum': ['auto', 'transparent', 'opaque']},
@@ -1628,13 +1636,44 @@ def _size(model, value, profile):
     return value
 
 
+def _reference_bytes(ref, proxies):
+    if ref.startswith('data:'):
+        header, sep, encoded = ref.partition(',')
+        if not sep or not header.endswith(';base64') or len(encoded) > 4 * ((UPLOAD_MAX_BYTES + 2) // 3):
+            raise ApiError('沧元参考图需为 20 MB 以内的 Base64 图片', kind='task_fatal')
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError('沧元参考图 Base64 数据无效', kind='task_fatal') from None
+    else:
+        # Batch can hand us a pre-existing HTTPS reference. Fetch it client-side
+        # and upload the bytes just like a local file. Do not attach the API key.
+        with requests.get(ref, stream=True, timeout=(10, 30), proxies=proxies) as response:
+            response.raise_for_status()
+            raw = bytearray()
+            for chunk in response.iter_content(64 * 1024):
+                raw.extend(chunk)
+                if len(raw) > UPLOAD_MAX_BYTES:
+                    raise ApiError('沧元临时上传单张图片上限为 20 MB', kind='task_fatal')
+    if len(raw) > UPLOAD_MAX_BYTES:
+        raise ApiError('沧元临时上传单张图片上限为 20 MB', kind='task_fatal')
+    if raw.startswith(b'\x89PNG\r\n\x1a\n'):
+        return raw, 'image/png'
+    if raw.startswith(b'\xff\xd8\xff'):
+        return raw, 'image/jpeg'
+    if raw.startswith(b'RIFF') and raw[8:12] == b'WEBP':
+        return raw, 'image/webp'
+    raise ApiError('沧元临时上传仅接受 PNG、JPEG 或 WebP，请转换参考图格式', kind='task_fatal')
+
+
 class CangyuanProvider(Provider):
     id = 'cangyuan'
     name = '沧元算力（图像）'
     aliases = ('cangyuansuanli', '苍元', '苍原', 'cysl')
     default_base_url = 'https://ai.cangyuansuanli.cn'
     supports = ('image',)
-    ref_mode = 'url'
+    # Batch uses this fallback if needs_url() is false for the selected model.
+    ref_mode = 'data_uri'
 
     def __init__(self, api_key='', base_url='', proxy='', timeout=900):
         base = (base_url or self.default_base_url).rstrip('/')
@@ -1644,6 +1683,56 @@ class CangyuanProvider(Provider):
 
     def needs_bytes(self, model=''):
         return False
+
+    def needs_url(self, model='', media='image'):
+        return model != NATIVE_UPLOAD_MODEL
+
+    def accepts_url(self, model='', media='image'):
+        # Prevent a configured project object store from overriding native upload.
+        return model != NATIVE_UPLOAD_MODEL
+
+    def _upload_reference(self, ref):
+        proxies = self.session._proxies()
+        raw, mime = _reference_bytes(ref, proxies)
+        md5 = base64.b64encode(hashlib.md5(raw).digest()).decode('ascii')
+        ticket = self.session.request('POST', '/v1/images/uploads', json_body={
+            'bytes': len(raw), 'content_type': mime, 'content_md5': md5,
+        }, retries=2, timeout=30, submit=False)
+        if (not isinstance(ticket, dict) or not isinstance(ticket.get('headers'), dict)
+                or not all(isinstance(ticket.get(k), str) and ticket[k].startswith('https://')
+                           for k in ('url', 'upload_url'))):
+            raise ApiError('沧元未返回完整的临时上传凭据')
+        # This is a signed storage URL, not the API origin. Only use the headers
+        # returned for PUT; never reuse HttpSession's Authorization header.
+        with requests.put(ticket['upload_url'], headers=ticket['headers'], data=raw, proxies=proxies,
+                          timeout=(10, 90), allow_redirects=False) as response:
+            if not 200 <= response.status_code < 300:
+                raise ApiError(f'沧元临时存储上传失败（HTTP {response.status_code}）', response.status_code)
+        return ticket['url']
+
+    def _native_reference_urls(self, refs, log, cancel):
+        from core import uploader
+        slot = getattr(uploader, '_upload_slot', None)
+        uploaded = {}
+        for i, ref in enumerate(refs, 1):
+            if cancel and cancel():
+                raise ApiError('已取消参考图上传', kind='task_fatal')
+            if ref in uploaded:
+                continue
+            log(f'正在上传第 {i}/{len(refs)} 张参考图到沧元临时存储')
+            try:
+                with slot(cancel) if slot else nullcontext():
+                    uploaded[ref] = self._upload_reference(ref)
+            except requests.RequestException as exc:
+                status = getattr(exc.response, 'status_code', 0) or 0
+                raise ApiError(f'第 {i} 张参考图准备失败（{type(exc).__name__}，HTTP {status}），尚未提交生成',
+                               status) from None
+            except ApiError as exc:
+                raise ApiError(f'第 {i} 张参考图上传失败，尚未提交生成：{exc}', exc.status, exc.kind,
+                               retry_after=exc.retry_after) from None
+        if cancel and cancel():
+            raise ApiError('上传后已取消，尚未提交生成', kind='task_fatal')
+        return [uploaded[ref] for ref in refs]
 
     def filter_catalog(self, rows):
         # Describe returns text although the public catalog labels it "image".
@@ -1657,9 +1746,9 @@ class CangyuanProvider(Provider):
                     'sizes': list(R10), 'default_size': '1:1', 'max_refs': 9,
                     'ref_mode': 'url', 'size_mode': 'ratio',
                     'model_options': {m: model_options(m) for m in IMAGE_MODELS},
-                    'notes': '参考图先上传为 HTTPS 链接；尺寸、比例、清晰度按模型文档设置。带 k 后缀的档位由模型确定。'}}
+                    'notes': 'doubao-seedream-5-5-261028 的参考图由客户端上传至沧元临时存储；其余型号使用 HTTPS 图片链接。尺寸、比例和清晰度按型号设置。'}}
 
-    def build_image_body(self, task):
+    def build_image_body(self, task, *, preparing_upload=False):
         model = task.model or 'gpt-image-2.5-flare'
         if model == TEXT_MODEL:
             raise ApiError('mj2-midjourney-describe 返回文字，本次暂不接入图片生产', kind='task_fatal')
@@ -1702,7 +1791,8 @@ class CangyuanProvider(Provider):
         if not minimum <= len(refs) <= maximum:
             limit = f'最少接收 {minimum}' if len(refs) < minimum else f'最多接收 {maximum}'
             raise ApiError(f'{model} {limit} 张参考图，当前 {len(refs)} 张；没有截断或提交', kind='task_fatal')
-        if any(not isinstance(ref, str) or not ref.startswith('https://') for ref in refs):
+        allowed_sources = ('https://', 'data:') if preparing_upload and model == NATIVE_UPLOAD_MODEL else ('https://',)
+        if any(not isinstance(ref, str) or not ref.startswith(allowed_sources) for ref in refs):
             raise ApiError('沧元参考图必须为 HTTPS 地址，请配置参考图对象存储上传', kind='task_fatal')
         if 'mask' in body and (not refs or not body['mask'].startswith('https://')):
             raise ApiError('mask 需要 HTTPS 地址并同时提供参考图', kind='task_fatal')
@@ -1776,11 +1866,13 @@ class CangyuanProvider(Provider):
         return path, body
 
     def generate_image(self, task, dest, *, log=print, cancel=None, poll_interval=5, poll_timeout=900):
-        path, body = self.build_image_body(task)
+        path, body = self.build_image_body(task, preparing_upload=True)
         if body.get('layer_decomposition'):
             raise ApiError('拆图层会返回多层素材，单图生产任务不能保存完整结果；请用原始接口接收全部图层，普通出图请关闭 layer_decomposition', kind='task_fatal')
         if body.get('output_format') == 'gif' and os.path.splitext(str(dest))[1].lower() != '.gif':
             raise ApiError('GIF 输出必须保存到 .gif 文件；普通图片生产请改为 png/jpeg/webp', kind='task_fatal')
+        if body['model'] == NATIVE_UPLOAD_MODEL and body.get('images'):
+            body['images'] = self._native_reference_urls(body['images'], log, cancel)
         log(f'沧元 {body["model"]}: size={body["size"]}，参考图 {len(task.refs or [])} 张')
         data = self.session.request('POST', path, json_body=body, retries=1, timeout=600)
         tid = extract_task_id(data)

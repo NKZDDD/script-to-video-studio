@@ -172,6 +172,8 @@ def test_new_models_submit_and_retrieve_without_changing_model_or_endpoint(model
     p.session.request = Mock(return_value={'id': 'created-id', 'status': 'queued'})
     p.session.poll = Mock(return_value=['https://output.invalid/image.png'])
     p.session.save_item = Mock()
+    if model == 'doubao-seedream-5-5-261028':
+        p._upload_reference = Mock(return_value='https://tmp.invalid/image.png')
     reference = refs(2) if model.endswith('-blend') else refs(1) if model_options(model)['max_refs'] else []
     result = p.generate_image(task(model, refs=reference), str(tmp_path/'output.png'), log=lambda _: None)
     path = '/v1/images/edits' if reference else '/v1/images/generations'
