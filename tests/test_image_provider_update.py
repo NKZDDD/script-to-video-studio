@@ -243,7 +243,7 @@ def test_cangyuan_custom_pixels_and_series_reach_preview(tmp_path):
     assert (body['size'],body['tier'],body['series']) == ('2560x1440','2k','sunburst')
 
 
-@pytest.mark.parametrize('model', ['gpt-image-2-2k', 'doubao-seedream-5-0-pro'])
+@pytest.mark.parametrize('model', ['gpt-image-2-2k', 'doubao-seedream-5-0-flash'])
 def test_current_channel_or_pixels_override_old_independent_resolution(tmp_path, model):
     from core import agent_projects as A, agent_runtime as R
     from core.store import write_json
