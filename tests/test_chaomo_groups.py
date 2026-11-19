@@ -25,10 +25,13 @@ def test_key_group_independent_of_resolution(model, resolution):
     assert out["api_key"] == ("native-fixture" if model in NATIVE_SIZED_MODELS else "th-fixture")
 
 
-@pytest.mark.parametrize("model", NATIVE_SIZED_MODELS + TH_SIZED_MODELS)
+@pytest.mark.parametrize("model,field",
+    [(m, "size") for m in NATIVE_SIZED_MODELS + TH_SIZED_MODELS] +
+    [(m, "image_size") for m in ("gemini-3-pro-image-preview-th", "gemini-3.1-flash-image-preview-th",
+                                 "gemini-nano-banana-2.1-th", "nano-banana-2.1-th")])
 @pytest.mark.parametrize("resolution", ["1K", "2K", "4K"])
 @pytest.mark.parametrize("edit", [False, True])
-def test_actual_request_sends_resolution_and_keeps_ratio(monkeypatch, model, resolution, edit):
+def test_actual_request_sends_resolution_and_keeps_ratio(monkeypatch, model, field, resolution, edit):
     p = ChaomoProvider()
     stream = io.BytesIO(); Image.new("RGB", (12, 12), "red").save(stream, "PNG")
     ref = "data:image/png;base64," + base64.b64encode(stream.getvalue()).decode()
@@ -49,8 +52,17 @@ def test_actual_request_sends_resolution_and_keeps_ratio(monkeypatch, model, res
     else:
         body = kw["json_body"]
     assert body["model"] == model
-    assert body["size"] == resolution
+    assert body[field] == resolution
+    assert ("size" in body) != ("image_size" in body)
     assert body["ratio"] == "16:9"
+
+
+def test_gemini_th_resolution_choices_for_bound_models():
+    options = ChaomoProvider().capabilities()["image"]["model_options"]
+    for model in ("gemini-3.1-flash-image-preview-th", "gemini-nano-banana-2.1-th", "nano-banana-2.1-th"):
+        assert options[model]["default_resolution"] == "1K"
+        assert options[model]["resolutions"] == ["512", "1K", "2K", "4K"]
+    assert options["gemini-3-pro-image-preview-th"]["resolutions"] == ["1K", "2K", "4K"]
 
 
 def test_old_snapshot_does_not_hide_unified_models():
