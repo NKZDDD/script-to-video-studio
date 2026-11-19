@@ -1,0 +1,131 @@
+"""Account-scoped dashboard and administrator-managed parent/child assignments."""
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import FileResponse
+from pydantic import Field
+
+from .admin import Body, WEB, browser_session, current, target_name
+from .service import AuthError
+from .store import audit
+
+router = APIRouter()
+
+
+@router.get('/admin/team.js')
+def javascript():
+    return FileResponse(WEB/'team.js', media_type='text/javascript')
+
+
+@router.get('/admin/team.css')
+def stylesheet():
+    return FileResponse(WEB/'team.css', media_type='text/css')
+
+
+class Ownership(Body):
+    owner: str = Field(max_length=64)
+    previous_owner: str = Field(max_length=64)
+    include_history: bool = False
+
+
+def ownership(db, name):
+    row = db.execute('SELECT u.id, p.username AS owner FROM users u '
+                     'LEFT JOIN team_members t ON t.child_id=u.id LEFT JOIN users p ON p.id=t.owner_id '
+                     'WHERE u.username=?', (target_name(name),)).fetchone()
+    if not row:
+        raise AuthError(404, 'user_missing', '账号不存在')
+    return row
+
+
+@router.get('/admin/api/users/{name}/owner')
+def get_owner(name: str, request: Request):
+    current(request)
+    with request.app.state.auth.store.connect() as db:
+        return {'owner': ownership(db, name)['owner'] or ''}
+
+
+@router.post('/admin/api/users/{name}/owner')
+def set_owner(name: str, body: Ownership, request: Request):
+    actor, _ = current(request, csrf=True)
+    auth = request.app.state.auth
+    with auth.store.connect(write=True) as db:
+        name = target_name(name)
+        child = ownership(db, name)
+        old = child['owner'] or ''
+        if old != body.previous_owner:
+            raise AuthError(409, 'owner_changed', '归属已变更，请重新打开后核对')
+        new = target_name(body.owner) if body.owner else ''
+        if new == old:
+            return {'owner': new}
+        if new:
+            owner = ownership(db, new)
+            if (owner['id'] == child['id'] or owner['owner'] or
+                    db.execute('SELECT 1 FROM team_members WHERE owner_id=?', (child['id'],)).fetchone()):
+                raise AuthError(409, 'invalid_hierarchy', '主账号与子账号须为不同账号，每个账号只能处于一层')
+            db.execute('INSERT INTO team_members(child_id,owner_id,usage_from) VALUES(?,?,?) '
+                       'ON CONFLICT(child_id) DO UPDATE SET owner_id=excluded.owner_id,usage_from=excluded.usage_from',
+                       (child['id'], owner['id'], 0 if body.include_history else auth.now()))
+        else:
+            db.execute('DELETE FROM team_members WHERE child_id=?', (child['id'],))
+        db.execute('INSERT INTO admin_audit(at,administrator,action,target) VALUES(?,?,?,?)',
+                   (auth.now(), actor, 'set_team_owner', f'{name} {old} -> {new} history={bool(new and body.include_history)}'))
+    return {'owner': new}
+
+
+def principal(request, db, *, csrf=False):
+    role, user, _ = browser_session(request, db, csrf=csrf)
+    if role != 'user':
+        raise AuthError(403, 'customer_required', '请在管理员账号列表查看用量')
+    return user
+
+
+@router.get('/admin/api/team/members')
+def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int = Query(0, ge=0, le=366)):
+    auth = request.app.state.auth
+    with auth.store.connect() as db:
+        db.execute('BEGIN')
+        user = principal(request, db)
+        uid = user['id']
+        total = db.execute('SELECT COUNT(*) FROM team_members WHERE owner_id=?', (uid,)).fetchone()[0]
+        rows = db.execute('SELECT u.id,u.username,u.enabled,u.expires_at,t.usage_from FROM team_members t '
+                          'JOIN users u ON u.id=t.child_id WHERE t.owner_id=? ORDER BY u.username LIMIT 50 OFFSET ?',
+                          (uid, (page-1)*50)).fetchall()
+        accounts = {r['id']: dict(username=r['username'], enabled=bool(r['enabled']), expires_at=r['expires_at'],
+                                  usage_from=r['usage_from'], models=[]) for r in rows}
+        accounts[uid] = dict(username=user['username'], enabled=True, expires_at=user['expires_at'], usage_from=0, models=[])
+        slots = ','.join('?' for _ in accounts)
+        results = db.execute(f"""
+            SELECT r.user_id, json_extract(r.payload,'$.model') model,
+                   json_extract(r.payload,'$.kind') kind, json_extract(r.payload,'$.status') status, COUNT(*) n
+            FROM usage_reports r LEFT JOIN team_members t ON t.child_id=r.user_id AND t.owner_id=?
+            WHERE (r.user_id=? OR t.owner_id IS NOT NULL) AND r.user_id IN ({slots}) AND COALESCE(json_extract(r.payload,'$.resumed'),0)=0
+              AND json_extract(r.payload,'$.started_at')>=MAX(COALESCE(t.usage_from,0),?)
+            GROUP BY r.user_id,model,kind,status ORDER BY model,kind,status
+        """, (uid, uid, *accounts, auth.now()-days*86400 if days else 0))
+        grouped = {}
+        for r in results:
+            key = (r['user_id'], r['model'], r['kind'])
+            if key not in grouped:
+                grouped[key] = dict(model=r['model'], kind=r['kind'], completed=0, failed=0, pending=0, unknown=0)
+                accounts[r['user_id']]['models'].append(grouped[key])
+            status = r['status'] if r['status'] in ('completed', 'failed', 'unknown') else 'pending'
+            grouped[key][status] += r['n']
+    own = accounts.pop(uid)
+    return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': auth.now()}
+
+
+@router.post('/admin/api/team/members/{name}/disable')
+def disable(name: str, request: Request):
+    auth = request.app.state.auth
+    with auth.store.connect(write=True) as db:
+        actor = principal(request, db, csrf=True)
+        child = db.execute('SELECT u.id,u.enabled FROM team_members t JOIN users u ON u.id=t.child_id '
+                           'WHERE t.owner_id=? AND u.username=?', (actor['id'], target_name(name))).fetchone()
+        if not child:
+            raise AuthError(404, 'member_missing', '子账号不存在或归属已变更')
+        if child['enabled']:
+            db.execute('UPDATE users SET enabled=0 WHERE id=?', (child['id'],))
+            auth.revoke_account_sessions(db, child['id'])
+            audit(db, auth.now(), 'team_disable', child['id'])
+            db.execute('INSERT INTO admin_audit(at,administrator,action,target) VALUES(?,?,?,?)',
+                       (auth.now(), 'team:'+actor['username'], 'disable_child', target_name(name)))
+    return {'enabled': False}

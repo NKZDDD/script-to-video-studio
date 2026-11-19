@@ -142,6 +142,8 @@ def create_app(settings=None, *, clock=None):
     app.include_router(client_reports_router)
     from .admin import router
     app.include_router(router)
+    from .team import router as team_router
+    app.include_router(team_router)
     from .provisioning import router as provisioning_router
     app.include_router(provisioning_router)
     from .key_library import router as key_library_router

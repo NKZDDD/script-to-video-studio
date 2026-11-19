@@ -1,5 +1,13 @@
 # Studio 登录服务 API v1
 
+## 1.14.0 账号中心
+
+网页统一使用 `/admin/`。`POST /admin/api/login` 和 `GET /admin/api/me` 返回服务端确定的 `role`（`admin` 或 `user`）。原有管理员接口继续校验平台管理员身份。
+
+- 普通用户调用 `GET /admin/api/team/members?page=1&days=0` 获取自己的用量及每页最多 50 个直属子账号的模型统计。`days=0` 表示全部可见时间。
+- 普通用户调用 `POST /admin/api/team/members/{name}/disable` 停用直属子账号并撤销两款客户端及网页会话。此操作校验当前归属、同源 Origin 和 CSRF。
+- 平台管理员通过 `GET/POST /admin/api/users/{name}/owner` 查看或修改归属。更新提交 `owner`、刚读取的 `previous_owner` 和可选的 `include_history`。并行修改产生冲突时返回 409。
+
 服务端 1.10.3：Key 库编辑可修改服务商，Key id 与密钥保持不变，`assignment_id` 随配置变化；新增 `GET/POST /admin/api/keys/{id}/users`，可从 Key 侧分配账号，与账号页「授权 Key」共用同一份关系表；`GET /admin/api/keys` 每条返回 `user_count`。
 
 服务端 1.10.2：版本发布和构建登记增加可选 `application: studio|batch`，必须与 `flavor` 匹配；旧清单省略时自动推导。版本列表及统计支持 `?application=studio|batch` 筛选。`POST /admin/api/releases/enforcement` 接收 `{application,enabled}`，省略 application 默认为 studio；暂停只影响该应用。公开更新查询支持 application 参数，并返回 application。新批量客户端发送 `X-Respect-Application: batch`，旧 Studio 请求头继续兼容。

@@ -64,6 +64,18 @@ CREATE TABLE IF NOT EXISTS sessions (
     revoked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS session_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS team_members (
+    child_id TEXT PRIMARY KEY REFERENCES users(id),
+    owner_id TEXT NOT NULL REFERENCES users(id),
+    usage_from INTEGER NOT NULL,
+    CHECK(child_id<>owner_id)
+);
+CREATE INDEX IF NOT EXISTS team_owner ON team_members(owner_id);
+CREATE TABLE IF NOT EXISTS team_sessions (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS team_session_user ON team_sessions(user_id);
 CREATE TABLE IF NOT EXISTS client_observations (
     user_id TEXT NOT NULL REFERENCES users(id), device_hash TEXT NOT NULL,
     flavor TEXT NOT NULL, version TEXT NOT NULL, build_sha256 TEXT NOT NULL,

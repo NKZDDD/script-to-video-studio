@@ -71,19 +71,32 @@ class Password(Body):
     password: str = Field(min_length=12, max_length=128)
 
 
-def current(request, *, csrf=False):
+def browser_session(request, db, *, csrf=False):
     auth = request.app.state.auth
     token = request.cookies.get(COOKIE, '')
     if not 40 <= len(token) <= 128:
         raise AuthError(401, 'admin_login_required', '请先登录管理后台')
-    with auth.store.connect() as db:
-        row = db.execute('SELECT username FROM admin_sessions WHERE token_hash=? AND expires_at>?',
-                         (digest(token), auth.now())).fetchone()
+    args = (digest(token), auth.now())
+    row = db.execute('SELECT username FROM admin_sessions WHERE token_hash=? AND expires_at>?', args).fetchone()
+    role = 'admin'
     if not row:
-        raise AuthError(401, 'admin_login_required', '管理员登录已失效，请重新登录')
+        role = 'user'
+        row = db.execute('SELECT u.id,u.username,u.enabled,u.expires_at FROM team_sessions s '
+                         'JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', args).fetchone()
+        if not row:
+            raise AuthError(401, 'login_required', '请重新登录')
+        auth._account(row)
     expected = digest('csrf:' + token)
     if csrf and not secrets.compare_digest(request.headers.get('x-csrf-token', '').encode(), expected.encode()):
         raise AuthError(403, 'csrf_failed', '页面校验已失效，请刷新后重试')
+    return role, row, expected
+
+
+def current(request, *, csrf=False):
+    with request.app.state.auth.store.connect() as db:
+        role, row, expected = browser_session(request, db, csrf=csrf)
+    if role != 'admin':
+        raise AuthError(403, 'admin_required', '此操作仅限平台管理员')
     return row['username'], expected
 
 
@@ -114,42 +127,57 @@ def stylesheet():
 def login(body: Credentials, request: Request, response: Response):
     auth = request.app.state.auth
     ip = request.client.host if request.client else 'unknown'
-    auth.rate([('admin:ip:'+digest(ip), 20), ('admin:user:'+digest(body.username), 10)])
     with auth.store.connect() as db:
         row = db.execute('SELECT * FROM administrators WHERE username=?', (body.username,)).fetchone()
-    with password_slot():
-        try:
-            matched = PASSWORDS.verify(row['password_hash'] if row else auth.dummy_hash, body.password)
-        except (VerificationError, InvalidHashError):
-            matched = False
-    if not row or not matched:
-        raise AuthError(401, 'invalid_credentials', '管理员账号或密码不正确')
+        same_name_user = row and db.execute('SELECT 1 FROM users WHERE username=?', (body.username,)).fetchone()
+    is_admin = False
+    if row:
+        auth.rate([('admin:ip:'+digest(ip), 20), ('admin:user:'+digest(body.username), 10)])
+        with password_slot():
+            try:
+                is_admin = PASSWORDS.verify(row['password_hash'], body.password)
+            except (VerificationError, InvalidHashError):
+                pass
+        if not is_admin and not same_name_user:
+            raise AuthError(401, 'invalid_credentials', '账号或密码不正确')
+    if not is_admin:
+        user, rehash = auth.authenticate_password(body.username, body.password, ip)
     token = secrets.token_urlsafe(32)
     with auth.store.connect(write=True) as db:
-        latest = db.execute('SELECT password_hash FROM administrators WHERE username=?', (body.username,)).fetchone()
-        if not latest or latest['password_hash'] != row['password_hash']:
-            raise AuthError(401, 'invalid_credentials', '管理员信息已更新，请重新登录')
-        db.execute('DELETE FROM admin_sessions WHERE expires_at<=? OR token_hash=?',
-                   (auth.now(), digest(request.cookies.get(COOKIE, ''))))
-        db.execute('INSERT INTO admin_sessions VALUES(?,?,?)', (digest(token), body.username, auth.now()+8*3600))
+        old = (auth.now(), digest(request.cookies.get(COOKIE, '')))
+        db.execute('DELETE FROM admin_sessions WHERE expires_at<=? OR token_hash=?', old)
+        db.execute('DELETE FROM team_sessions WHERE expires_at<=? OR token_hash=?', old)
+        if is_admin:
+            latest = db.execute('SELECT password_hash FROM administrators WHERE username=?', (body.username,)).fetchone()
+            if not latest or latest['password_hash'] != row['password_hash']:
+                raise AuthError(401, 'invalid_credentials', '管理员信息已更新，请重新登录')
+            db.execute('INSERT INTO admin_sessions VALUES(?,?,?)', (digest(token), body.username, auth.now()+8*3600))
+        else:
+            auth.checked_login_account(db, user, rehash)
+            db.execute('INSERT INTO team_sessions VALUES(?,?,?)', (digest(token), user['id'], auth.now()+8*3600))
     response.set_cookie(COOKIE, token, max_age=8*3600, secure=True, httponly=True, samesite='strict', path='/')
-    record(request, body.username, 'login', body.username)
-    return {'username': body.username, 'csrf_token': digest('csrf:'+token)}
+    if is_admin:
+        record(request, body.username, 'login', body.username)
+    return {'username': body.username, 'role': 'admin' if is_admin else 'user', 'csrf_token': digest('csrf:'+token)}
 
 
 @router.get('/admin/api/me')
 def me(request: Request):
-    name, csrf = current(request)
-    return {'username': name, 'csrf_token': csrf}
+    with request.app.state.auth.store.connect() as db:
+        role, user, csrf = browser_session(request, db)
+    return {'username': user['username'], 'role': role, 'csrf_token': csrf}
 
 
 @router.post('/admin/api/logout')
 def logout(request: Request, response: Response):
-    name, _ = current(request, csrf=True)
     with request.app.state.auth.store.connect(write=True) as db:
-        db.execute('DELETE FROM admin_sessions WHERE token_hash=?', (digest(request.cookies[COOKIE]),))
+        role, user, _ = browser_session(request, db, csrf=True)
+        token = (digest(request.cookies[COOKIE]),)
+        db.execute('DELETE FROM admin_sessions WHERE token_hash=?', token)
+        db.execute('DELETE FROM team_sessions WHERE token_hash=?', token)
     response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='strict', path='/')
-    record(request, name, 'logout', name)
+    if role == 'admin':
+        record(request, user['username'], 'logout', user['username'])
     return {'ok': True}
 
 
@@ -161,8 +189,9 @@ def users(request: Request, q: str = '', page: int = 1):
     auth = request.app.state.auth
     with auth.store.connect() as db:
         total = db.execute('SELECT COUNT(*) FROM users WHERE instr(username,?)>0', (q,)).fetchone()[0]
-        rows = db.execute('SELECT id,username,enabled,expires_at,max_devices,created_at FROM users '
-                          'WHERE instr(username,?)>0 ORDER BY created_at DESC,username LIMIT 50 OFFSET ?',
+        rows = db.execute('SELECT u.id,u.username,u.enabled,u.expires_at,u.max_devices,u.created_at,p.username AS owner '
+                          'FROM users u LEFT JOIN team_members t ON t.child_id=u.id LEFT JOIN users p ON p.id=t.owner_id '
+                          'WHERE instr(u.username,?)>0 ORDER BY u.created_at DESC,u.username LIMIT 50 OFFSET ?',
                           (q, (page-1)*50)).fetchall()
     return {'users': [dict(r) for r in rows], 'total': total, 'page': page, 'server_time': auth.now()}
 

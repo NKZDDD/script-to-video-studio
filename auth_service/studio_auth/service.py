@@ -86,7 +86,7 @@ class AuthService:
                 "server_time": self.now(), "check_after_seconds": 60,
                 "user": self.public_user(user)}
 
-    def login(self, name, password, device_id, device_name, ip):
+    def authenticate_password(self, name, password, ip):
         name = username(name)
         self.rate([("login:ip:"+digest(ip), self.settings.login_ip_limit),
                    ("login:user:"+digest(name), self.settings.login_user_limit)])
@@ -105,15 +105,24 @@ class AuthService:
             PASSWORD_SLOTS.release()
         if not matched or not user:
             raise AuthError(401, "invalid_credentials", "账号或密码不正确")
+        return user, new_hash
+
+    def checked_login_account(self, db, user, new_hash):
+        current = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        if not current or current["password_hash"] != user["password_hash"]:
+            raise AuthError(401, "invalid_credentials", "账号信息已更新，请重新登录")
+        self._account(current)
+        if new_hash:
+            db.execute("UPDATE users SET password_hash=? WHERE id=?", (new_hash, user["id"]))
+        return current
+
+    def login(self, name, password, device_id, device_name, ip):
+        user, new_hash = self.authenticate_password(name, password, ip)
         now = self.now()
         access, refresh = self._tokens()
         sid, device = str(uuid.uuid4()), digest(device_id)
         with self.store.connect(write=True) as db:
-            current = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            # An administrator may reset the password while Argon2 is running.
-            if not current or current["password_hash"] != user["password_hash"]:
-                raise AuthError(401, "invalid_credentials", "账号信息已更新，请重新登录")
-            self._account(current)
+            current = self.checked_login_account(db, user, new_hash)
             count = db.execute("SELECT COUNT(DISTINCT device_hash) FROM sessions "
                                "WHERE user_id=? AND revoked_at IS NULL AND expires_at>? AND device_hash<>?",
                                (user["id"], now, device)).fetchone()[0]
@@ -124,8 +133,6 @@ class AuthService:
             db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
                        (sid, user["id"], device, device_name, digest(access), digest(refresh),
                         now+self.settings.access_seconds, now+self.settings.session_seconds, now, now))
-            if new_hash:
-                db.execute("UPDATE users SET password_hash=? WHERE id=?", (new_hash, user["id"]))
             audit(db, now, "login", user["id"], sid)
             session = db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
         return self._result(current, session, access, refresh)
@@ -224,9 +231,12 @@ class AuthService:
             for key, value in updates.items():  # Column names are constants above, never user input.
                 db.execute(f"UPDATE users SET {key}=? WHERE id=?", (value, user["id"]))
             if revoke or encoded or enabled is False or max_devices is not None:
-                db.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
-                           (self.now(), user["id"]))
+                self.revoke_account_sessions(db, user["id"])
             audit(db, self.now(), "admin_update", user["id"])
+
+    def revoke_account_sessions(self, db, uid):
+        db.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (self.now(), uid))
+        db.execute("DELETE FROM team_sessions WHERE user_id=?", (uid,))
 
     def prune(self):
         now = self.now()
@@ -235,6 +245,7 @@ class AuthService:
             db.execute("DELETE FROM rate_limits WHERE started_at<=?", (now-self.settings.rate_window,))
             db.execute("DELETE FROM audit WHERE at<?", (now-90*86400,))
             db.execute('DELETE FROM admin_sessions WHERE expires_at<=?', (now,))
+            db.execute('DELETE FROM team_sessions WHERE expires_at<=?', (now,))
             db.execute('DELETE FROM admin_audit WHERE at<?', (now-90*86400,))
             from .diagnostics import prune
             prune(db, now)

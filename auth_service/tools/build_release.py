@@ -21,6 +21,7 @@ TOP.add("KEY-MODEL-STATISTICS-UPGRADE.md")
 TOP.add("BATCH-DIAGNOSTICS-UPGRADE.md")
 TOP.add("INCREMENTAL-DIAGNOSTICS-UPGRADE.md")
 TOP.add("REFRESH-DIAGNOSTICS-UPGRADE.md")
+TOP.add("ACCOUNT-ROLES-UPGRADE.md")
 TREES = {"studio_auth", "deploy", "examples", "tests", "tools"}
 SUFFIXES = {".py", ".sh", ".service", ".timer", ".conf", ".html", ".css", ".js"}
 

@@ -14,25 +14,42 @@ function installDialogDismiss(root){
  root.addEventListener('click',e=>{const d=outside(e);if(d&&d===pressed)d.close();pressed=null;});
 }
 const $=s=>document.querySelector(s);
-let csrf='',page=1,rows=[],editing=null,total=0;
+let authEpoch=0,csrf='',accountCsrf='',page=1,rows=[],editing=null,total=0;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=v=>v==null?'永久有效':new Date(v*1000).toLocaleString();
 function message(text,error=false){$('#message').textContent=text;$('#message').classList.toggle('error',error);$('#message').hidden=!text;}
-function locked(){csrf='';$('#login').hidden=false;$('#workspace').hidden=true;$('#identity').hidden=true;$('#editor').close();document.querySelector('#provisioning')?.close();document.querySelector('#r2-manager')?.close();document.querySelector('#adapter-manager')?.close();document.querySelector('#request-diagnostics')?.close();window.dispatchEvent(new Event('studio-admin-auth'));}
+function locked(){authEpoch++;csrf='';accountCsrf='';clearTeam();rows=[];$('#users').replaceChildren();document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('#login').hidden=false;$('#workspace').hidden=true;$('#identity').hidden=true;$('#editor').close();document.querySelector('#provisioning')?.close();document.querySelector('#r2-manager')?.close();document.querySelector('#adapter-manager')?.close();document.querySelector('#request-diagnostics')?.close();window.dispatchEvent(new Event('studio-admin-auth'));}
 async function api(path,body){
- const response=await fetch('/admin/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
+ const epoch=authEpoch;
+ const response=await fetch('/admin/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||accountCsrf},body:JSON.stringify(body)});
  let data;try{data=await response.json();}catch{throw Error(response.status===413?'上传被拒绝（HTTP 413）：请将本站反向代理 location 中的 client_max_body_size 改为 3m，保存并重载 Nginx 后重试。':`服务返回了无法解析的响应（HTTP ${response.status}），请检查反向代理和服务状态。`);}
- if(!response.ok){if(response.status===401&&path!=='login')locked();throw Error(data.error?.message||'操作失败，请重试');}return data;
+ if(epoch!==authEpoch)throw Error('登录状态已变更，请刷新。');
+ if(!response.ok){if((response.status===401&&path!=='login')||['account_disabled','account_expired'].includes(data.error?.code))locked();throw Error(data.error?.message||'操作失败，请重试');}return data;
 }
-async function authorized(data){csrf=data.csrf_token;$('#admin-name').textContent=data.username;$('#login').hidden=true;$('#workspace').hidden=false;$('#identity').hidden=false;$('#login-form').reset();message('');window.dispatchEvent(new Event('studio-admin-auth'));await load();}
+async function authorized(data){
+ authEpoch++;
+ const admin=data.role==='admin';
+ csrf=admin?data.csrf_token:'';
+ accountCsrf=admin?'':data.csrf_token;
+ $('#admin-name').textContent=data.username;
+ $('#login').hidden=true;
+ $('#workspace').hidden=!admin;
+ $('#identity').hidden=false;
+ $('#login-form').reset();
+ clearTeam();
+ $('#team-workspace').hidden=admin;
+ message('');
+ window.dispatchEvent(new Event('studio-admin-auth'));
+ if(admin)await load();else await loadTeam();
+}
 async function load(){const d=await api('users?q='+encodeURIComponent($('#query').value.trim())+'&page='+page);rows=d.users;total=d.total;$('#count').textContent=`共 ${total} 个账号`;
- $('#users').innerHTML=rows.map((u,i)=>{const expired=u.expires_at!==null&&u.expires_at<=d.server_time,status=!u.enabled?'已停用':expired?'已到期':'正常';return `<tr><td>${esc(u.username)}</td><td><span class="badge ${status==='正常'?'':'bad'}">${status}</span></td><td>${esc(date(u.expires_at))}</td><td>${u.max_devices||'不限'}</td><td>${[['edit','编辑'],['toggle',u.enabled?'停用':'启用'],['password','重置密码'],['sessions','登录设备'],['revoke','撤销登录'],['providers','分配 Key'],['storage','R2 授权'],['usage','用量对账'],['client-reports','客户端日志'],['diagnostics','请求诊断']].map(([action,label])=>`<button data-action="${action}" data-index="${i}">${label}</button>`).join('')}</td></tr>`;}).join('')||'<tr><td colspan="5" class="muted">没有匹配的账号，点击“创建账号”开始。</td></tr>';
+ $('#users').innerHTML=rows.map((u,i)=>{const expired=u.expires_at!==null&&u.expires_at<=d.server_time,status=!u.enabled?'已停用':expired?'已到期':'正常';return `<tr><td>${esc(u.username)}${u.owner?'<br><small class="muted">主账号 '+esc(u.owner)+'</small>':''}</td><td><span class="badge ${status==='正常'?'':'bad'}">${status}</span></td><td>${esc(date(u.expires_at))}</td><td>${u.max_devices||'不限'}</td><td>${[['edit','编辑'],['owner','子账号归属'],['toggle',u.enabled?'停用':'启用'],['password','重置密码'],['sessions','登录设备'],['revoke','撤销登录'],['providers','分配 Key'],['storage','R2 授权'],['usage','用量对账'],['client-reports','客户端日志'],['diagnostics','请求诊断']].map(([action,label])=>`<button data-action="${action}" data-index="${i}">${label}</button>`).join('')}</td></tr>`;}).join('')||'<tr><td colspan="5" class="muted">没有匹配的账号，点击“创建账号”开始。</td></tr>';
  $('#page-label').textContent=`第 ${page} 页 / 共 ${Math.max(1,Math.ceil(total/50))} 页`;$('#prev').disabled=page<=1;$('#next').disabled=page*50>=total;
 }
 async function safe(fn){try{await fn();}catch(e){message(e.message,true);}}
 installDialogDismiss(document);
 $('#login-form').addEventListener('submit',e=>{e.preventDefault();safe(async()=>{const b=e.target.querySelector('button');b.disabled=true;try{const f=new FormData(e.target);await authorized(await api('login',{username:f.get('username').trim(),password:f.get('password')}));}finally{b.disabled=false;e.target.elements.password.value='';}});});
-$('#logout').onclick=()=>safe(async()=>{await api('logout',{});locked();message('已退出后台');});
+$('#logout').onclick=()=>safe(async()=>{await api('logout',{});locked();location.replace('/admin/');});
 $('#search-form').onsubmit=e=>{e.preventDefault();page=1;safe(load);};$('#refresh').onclick=()=>safe(load);
 $('#prev').onclick=()=>{page--;safe(load);};$('#next').onclick=()=>{page++;safe(load);};
 function localTime(ts){if(ts==null)return '';const d=new Date(ts*1000);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}

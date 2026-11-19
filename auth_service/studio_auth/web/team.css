@@ -1,0 +1,23 @@
+#team-workspace { max-width: 920px; margin: 0 auto; }
+.team-heading, .team-filters, .usage-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.team-filters label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#team-results h2 { font-size: 18px; margin: 28px 0 12px; }
+#team-results h2 small { color: #607086; font-weight: 500; }
+.usage-card { padding: 20px; margin-bottom: 12px; }
+.usage-title h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.disable-child { margin-left: auto; color: #9c3030; }
+.usage-card dl { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin: 20px 0; }
+.usage-card dt { color: #526378; }
+.usage-card dd { margin: 4px 0 0; font-size: 22px; font-variant-numeric: tabular-nums; }
+.usage-card summary { cursor: pointer; color: #2857ac; }
+.usage-card .model-scroll { overflow-x: auto; margin-top: 12px; }
+.usage-card .model-scroll td:last-child { min-width: auto; }
+.usage-card .model-scroll td:first-child { overflow-wrap: anywhere; }
+.usage-card .muted { margin-bottom: 0; }
+#owner-form .owner-history { display: flex; align-items: center; }
+.owner-history input { width: auto; }
+#owner-error { color: #9c3030; }
+@media(max-width: 550px) {
+  .team-heading { align-items: flex-start; flex-direction: column; }
+  .usage-card dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

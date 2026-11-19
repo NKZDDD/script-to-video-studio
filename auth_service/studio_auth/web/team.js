@@ -1,0 +1,103 @@
+'use strict';
+
+let teamPage = 1, teamRequest = 0, editingOwner = null;
+
+function clearTeam() {
+  teamRequest++;
+  teamPage = 1;
+  document.querySelector('#team-days').value = '0';
+  document.querySelector('#team-results').replaceChildren();
+  document.querySelector('#team-workspace').hidden = true;
+  document.querySelector('#team-pager').hidden = true;
+}
+
+function usageCard(account, own, now) {
+  const columns = ['completed', 'failed', 'pending', 'unknown'];
+  const labels = ['成功', '失败', '处理中 / 待取回', '待确认'];
+  const counts = columns.map(key => account.models.reduce((sum, model) => sum + model[key], 0));
+  const state = !account.enabled ? '已停用' : account.expires_at !== null && account.expires_at <= now ? '已到期' : '正常';
+  const models = account.models.map(m => `<tr><td>${esc(m.model || '未记录模型')}</td><td>${m.kind==='video'?'视频':'图片'}</td>${columns.map(k => `<td>${m[k]}</td>`).join('')}</tr>`).join('');
+  const period = account.usage_from ? `<p class="muted">可见用量自 ${esc(date(account.usage_from))} 起。</p>` : '';
+  return `<article class="card usage-card"><div class="usage-title"><h3>${esc(account.username)}</h3><span class="badge ${state==='正常'?'':'bad'}">${state}</span>
+    ${!own && account.enabled ? `<button class="disable-child" data-disable="${esc(account.username)}">停用子账号</button>` : ''}</div>
+    <dl>${labels.map((label,i)=>`<div><dt>${label}</dt><dd>${counts[i]}</dd></div>`).join('')}</dl>
+    ${period}${models ? `<details><summary>按模型查看</summary><div class="model-scroll"><table><thead><tr><th>模型</th><th>类型</th>${labels.map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${models}</tbody></table></div></details>` : '<p class="muted">所选时段暂无生成记录。</p>'}</article>`;
+}
+
+async function loadTeam() {
+  const ticket = ++teamRequest;
+  const data = await api('team/members?page='+teamPage+'&days='+$('#team-days').value);
+  if (ticket !== teamRequest || !accountCsrf) return;
+  const pages = Math.max(1, Math.ceil(data.total / 50));
+  if (teamPage > pages) { teamPage = pages; return loadTeam(); }
+  $('#team-results').innerHTML = '<h2>我的用量</h2>'+usageCard(data.self,true,data.server_time)
+    +(data.total ? `<h2>直属子账号 <small>${data.total}</small></h2>`+data.members.map(m=>usageCard(m,false,data.server_time)).join('') : '');
+  $('#team-pager').hidden = pages <= 1;
+  $('#team-pages').textContent = `第 ${teamPage} / ${pages} 页`;
+  $('#team-prev').disabled = teamPage <= 1;
+  $('#team-next').disabled = teamPage >= pages;
+}
+
+document.querySelector('#team-days').onchange = () => { teamPage = 1; safe(loadTeam); };
+document.querySelector('#team-refresh').onclick = () => safe(loadTeam);
+document.querySelector('#team-prev').onclick = () => { teamPage--; safe(loadTeam); };
+document.querySelector('#team-next').onclick = () => { teamPage++; safe(loadTeam); };
+document.querySelector('#team-results').onclick = event => {
+  const button = event.target.closest('[data-disable]');
+  if (!button) return;
+  const name = button.dataset.disable;
+  if (!confirm(`停用子账号 ${name}？Studio 和对外批量版都会撤销该账号的登录，恢复使用需联系管理员。`)) return;
+  safe(async () => {
+    button.disabled = true;
+    try {
+      await api('team/members/'+encodeURIComponent(name)+'/disable', {});
+      message('已停用 '+name);
+      await loadTeam();
+    } finally { button.disabled = false; }
+  });
+};
+
+document.querySelector('#users').addEventListener('click', event => {
+  const button = event.target.closest('[data-action="owner"]');
+  if (!button) return;
+  const name = rows[Number(button.dataset.index)].username;
+  const dialog = $('#owner-editor'), form = $('#owner-form');
+  editingOwner = null;
+  form.reset();
+  form.elements.history.disabled = true;
+  $('#owner-error').textContent = '';
+  $('#owner-title').textContent = '子账号归属 · '+name;
+  $('#owner-save').disabled = true;
+  dialog.showModal();
+  safe(async () => {
+    const result = await api('users/'+encodeURIComponent(name)+'/owner');
+    if (!dialog.open || !csrf || $('#owner-title').textContent !== '子账号归属 · '+name) return;
+    editingOwner = {name, previous:result.owner};
+    form.elements.owner.value = result.owner;
+    $('#owner-save').disabled = false;
+    form.elements.owner.focus();
+  });
+});
+document.querySelector('#owner-form [name=owner]').oninput = event => {
+  const form = event.target.form;
+  const value = event.target.value.trim().toLowerCase();
+  form.elements.history.disabled = !editingOwner || !value || value === editingOwner.previous;
+  if (form.elements.history.disabled) form.elements.history.checked = false;
+};
+document.querySelector('#owner-close').onclick = () => $('#owner-editor').close();
+document.querySelector('#owner-form').onsubmit = async event => {
+  event.preventDefault();
+  if (!editingOwner) return;
+  const {name, previous} = editingOwner, form = event.currentTarget;
+  $('#owner-save').disabled = true;
+  try {
+    const owner = form.elements.owner.value.trim();
+    await api('users/'+encodeURIComponent(name)+'/owner', {
+      owner, previous_owner:previous, include_history:form.elements.history.checked
+    });
+    $('#owner-editor').close();
+    message(owner ? `${name} 已分配给 ${owner}` : `已解除 ${name} 的归属`);
+    await load();
+  } catch(error) { $('#owner-error').textContent = error.message; }
+  finally { $('#owner-save').disabled = false; }
+};

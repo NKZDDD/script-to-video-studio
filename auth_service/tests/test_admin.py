@@ -36,7 +36,8 @@ def post(client, path, body=None, csrf=None):
 def test_admin_separate_from_customer_and_no_leaks(env):
     c, a, _ = env
     assert c.get('/admin/api/users').status_code == 401
-    assert login(c, 'customer').status_code == 401
+    assert login(c, 'customer').json()['role'] == 'user'
+    assert c.get('/admin/api/users').status_code == 403
     r = login(c)
     assert r.status_code == 200
     assert all(s in r.headers['set-cookie'] for s in ('Secure','HttpOnly','SameSite=strict','Path=/'))

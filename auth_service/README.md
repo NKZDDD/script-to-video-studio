@@ -156,7 +156,7 @@ runuser -u studioauth -- .venv/bin/python -m studio_auth.manage set customer01 -
 runuser -u studioauth -- .venv/bin/python -m studio_auth.manage add-admin operator
 ```
 
-交互输入两次至少 12 位的密码。`operator` 是后台管理员，与 Studio 使用账号分开；普通账号不能进入后台。登录后可在网页创建普通账号，无需再用终端逐个添加。
+交互输入两次至少 12 位的密码。`operator` 是平台管理员。管理员可在网页开通普通账号，并在子账号所在行点击「子账号归属」指定主账号。普通用户从同一页面登录，查看自己与直属子账号在两款应用的合并用量，并可停用直属子账号。详见[账号中心升级说明](ACCOUNT-ROLES-UPGRADE.md)。
 
 管理员登录最长 8 小时，退出立即失效。管理员忘记密码时在终端执行 `password-admin operator`，重置会撤销该管理员全部管理会话。当前不提供网页创建管理员或自助注册。
 
