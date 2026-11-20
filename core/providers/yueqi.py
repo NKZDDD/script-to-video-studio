@@ -155,6 +155,7 @@ MODEL_CAPABILITIES.update({
     'h3-2k': {'modes': ['text'], 'resolutions': ['2k']},
 })
 RATIOS = ['16:9', '9:16']  # 文档明确展示的比例；模型返回枚举时以枚举为准。
+LIMITS_301010 = dict(max_refs=30, max_video_refs=10, max_audio_refs=10)
 
 # 当前 Key 的 11 月 20 日目录新增型号。离线仅供旧客户端的 ID 绑定使用。
 MODEL_CAPABILITIES.update({
@@ -163,16 +164,16 @@ MODEL_CAPABILITIES.update({
     'seedance2.5-flash-480': dict(modes=['text', 'multi_reference'], resolutions=['480p']),
     'seedance2.5-flash-720': dict(modes=['text', 'multi_reference'], resolutions=['720p']),
     '慢车seedance-2.5': dict(modes=['text'], resolutions=['480p', '720p', '1080p']),
-    '新2.5-全天': dict(modes=['text'], resolutions=['480p', '720p']),
+    '新2.5-全天': dict(modes=['text'], resolutions=['480p', '720p'], declared_refs=LIMITS_301010),
     '涨价BD Seedance2.5': dict(modes=['text'], resolutions=['720p'], max_images=30, max_videos=30, max_audios=30, max_total_refs=30),
     '涨价sd2.5新': dict(modes=['text', 'single_image'], resolutions=['720p'], max_images=30, max_videos=10, max_audios=10),
     '满血seedance_2.0': dict(modes=['text', 'multi_reference'], min_duration=1, max_duration=60, resolutions=['480p', '720p', '1080p'], max_images=9, max_videos=0, max_audios=3),
     '满血seedance_2.5': dict(modes=['text'], min_duration=1, max_duration=60, resolutions=['480p', '720p', '1080p'], max_images=30, max_audios=10),
     '满血seedance_2.5_flash': dict(modes=['text'], min_duration=1, max_duration=60, resolutions=['480p', '720p']),
-    '特惠sd2.5': dict(modes=['text'], resolutions=['480p', '720p', '1080p', '4k']),
+    '特惠sd2.5': dict(modes=['text'], resolutions=['480p', '720p', '1080p', '4k'], declared_refs=LIMITS_301010),
     '特惠seedance-2.0': dict(modes=['text'], resolutions=['480p', '720p']),
-    '超长排队版-2.5-480p': dict(modes=['text', 'multi_reference'], resolutions=['480p']),
-    '超长排队版-2.5-720p': dict(modes=['text', 'multi_reference'], resolutions=['720p']),
+    '超长排队版-2.5-480p': dict(modes=['text', 'multi_reference'], resolutions=['480p'], declared_refs=LIMITS_301010),
+    '超长排队版-2.5-720p': dict(modes=['text', 'multi_reference'], resolutions=['720p'], declared_refs=LIMITS_301010),
 })
 
 # 2026-11-10 用户确认以服务商描述为准。精确匹配模型，不猜别名、不解析任意文案。
@@ -206,7 +207,7 @@ REFERENCE_RULES = {
 
 
 def _declared_reference_limits(row):
-    """Recognize explicit YQ asset counts, leaving shorthand and unrelated numbers alone."""
+    """Read explicit asset counts and the confirmed YQ 301010 reference shorthand."""
     display = row.get('display_capabilities')
     fields = [row.get('description'), *(display if isinstance(display, list) else [])]
     text = '\n'.join(value for value in fields if isinstance(value, str))
@@ -217,6 +218,8 @@ def _declared_reference_limits(row):
     total = re.search(r'(?<![\d.])(\d{1,3})\s*参\s*支持图文音视频', text)
     if total:
         limits = dict.fromkeys(('max_refs', 'max_video_refs', 'max_audio_refs', 'max_total_refs'), int(total[1]))
+    if re.search(r'(?<![A-Za-z0-9_.-])301010(?![A-Za-z0-9_]|\.\d|-\d|\s*(?:秒|分钟|元|积分))', text):
+        limits.update(LIMITS_301010)
     for key, media, units in (('max_refs', '图片?', '张个'), ('max_video_refs', '视频', '条段个'),
                               ('max_audio_refs', '音频', '条段个')):
         # “9图3音频”, “图片·10” and “参考图片最多 9 张” occur in different catalogs.

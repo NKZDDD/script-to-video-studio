@@ -18,6 +18,10 @@ LIMITS = [
     ('seedance-2.5-flash', (10, 0, 5), None),
     ('涨价sd2.5新', (30, 10, 10), None),
     ('wan3.0-vedio-deal', (10, 5, 5), None),
+    ('特惠sd2.5', (30, 10, 10), None),
+    ('新2.5-全天', (30, 10, 10), None),
+    ('超长排队版-2.5-480p', (30, 10, 10), None),
+    ('超长排队版-2.5-720p', (30, 10, 10), None),
 ]
 
 
@@ -84,7 +88,7 @@ def test_future_id_and_updated_counts_are_read_from_the_key(monkeypatch):
 
 
 @pytest.mark.parametrize('modes,description,expected', [
-    (['text'], '301010，参考视频时长 30 秒，720p，输出 4 张图', 0),
+    (['text'], '933，编号 13010109，视频时长 301010 秒，720p，输出 4 张图', 0),
     (['text', 'multi_reference'], '4-30秒，最多 30 秒，至少需要 1 张参考图', None),
 ])
 def test_unlabelled_numbers_and_durations_do_not_create_reference_limits(monkeypatch, modes, description, expected):
@@ -102,3 +106,17 @@ def test_seconds_and_resolution_after_dot_are_not_summary_counts(monkeypatch):
     assert schema['max_reference_images'] is None
     assert schema['max_reference_audios'] is None
     assert schema['max_reference_videos'] == 2
+
+
+def test_shorthand_from_display_applies_to_a_new_model_without_a_combined_limit(monkeypatch):
+    row = dict(id='new-yq-offer', supported_endpoint_types=['openai-video'],
+               display_capabilities=['301010排队'], request_spec={'capabilities': {'modes': ['text']}})
+    p = catalog_provider(monkeypatch, {'data': [row]})
+    schema = p.catalog_rows()[0]['capability_schema']
+    assert 'max_reference_assets' not in schema
+    refs = [f'https://refs.test/{i}.png' for i in range(30)]
+    videos = [f'https://refs.test/{i}.mp4' for i in range(10)]
+    audios = [f'https://refs.test/{i}.mp3' for i in range(10)]
+    t = VideoTask('test', model=row['id'], refs=refs, extra={'video_refs': videos, 'audio_refs': audios})
+    body = p.build_video_body(t, p._read_specs()[t.model])
+    assert (body['images'], body['video_urls'], body['audio_urls']) == (refs, videos, audios)
