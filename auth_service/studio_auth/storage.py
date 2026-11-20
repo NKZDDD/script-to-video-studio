@@ -11,7 +11,7 @@ from pydantic import Field, field_validator
 
 from .admin import Body, WEB, current, record
 from .provisioning import user_id
-from .service import AuthError
+from .service import AuthError, request_application
 
 
 router = APIRouter()
@@ -108,6 +108,9 @@ def save_settings(body: StorageSettings, request: Request):
     auth = request.app.state.auth
     with auth.store.connect(write=True) as db:
         cfg, _, _ = _load(db)
+        archive = db.execute('SELECT location FROM archive_destination WHERE id=1').fetchone()
+        if archive and archive[0].split('/')[-2] == body.bucket:
+            raise AuthError(422, 'private_archive_bucket', '此桶用于私有任务归档，请选择其他素材桶')
         values = body.model_dump(exclude={"enabled"})
         for name in ("access_key", "secret_key"):
             values[name] = values[name] or cfg.get(name, "")
@@ -171,7 +174,7 @@ def upload_ticket(body: Upload, request: Request, authorization: str = Header(de
     parts = authorization.split()
     if len(parts) != 2 or parts[0].lower() != "bearer" or not 40 <= len(parts[1]) <= 128:
         raise AuthError(401, "invalid_session", "请先登录")
-    result = auth.verify(parts[1], body.device_id)
+    result = auth.verify(parts[1], body.device_id, request_application(request))
     uid, now = result["user"]["id"], auth.now()
     auth.rate([("r2-sign:"+uid, 3000)])
     if body.content_type not in TYPES or (body.content_type == "text/plain" and body.bytes > 1024):

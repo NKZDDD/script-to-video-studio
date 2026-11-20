@@ -13,13 +13,18 @@ from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
 
 from .admin import Body, WEB, current
-from .service import AuthError, digest
+from .service import AuthError, digest, request_application
 from .local_timing import Timing
 
 router = APIRouter()
 RETENTION = 30 * 86400
 MAX_ROWS = 50000
 AUTH_ACTIONS = {'login', 'verify', 'refresh', 'logout', 'storage/sign', 'adapters'}
+AUTH_REASONS = frozenset('''access_expired invalid_session refresh_reused invalid_credentials
+    account_disabled account_expired device_limit rate_limited auth_busy client_unregistered
+    update_required invalid_request https_required session_not_found device_mismatch
+    session_revoked session_expired same_device_login manual_logout password_reset device_limit_updated
+    admin_revoked team_disabled application_removed application_not_granted application_mismatch'''.split())
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS request_diagnostics (
  id INTEGER PRIMARY KEY, user_id TEXT, username TEXT NOT NULL,
@@ -92,10 +97,12 @@ class Report(Body):
 
 
 def prune(db, now):
-    db.execute('DELETE FROM request_diagnostics WHERE received_at<?', (now-RETENTION,))
+    from .task_archive import eligible
+    verified = eligible('request_diagnostics')
+    db.execute(f'DELETE FROM request_diagnostics WHERE {verified} AND received_at<?', (now-RETENTION,))
     # IDs are monotonic within the retained table. Bound the window without
     # scanning 50,000 rows on every login or report upload.
-    db.execute('DELETE FROM request_diagnostics WHERE id <= '
+    db.execute(f'DELETE FROM request_diagnostics WHERE {verified} AND id <= '
                '(SELECT MAX(id)-? FROM request_diagnostics)', (MAX_ROWS,))
 
 
@@ -143,6 +150,11 @@ class Recorder:
                         name = event.pop('_username', '')
                         uid = event.pop('_user_id', None)
                         verified = bool(uid)
+                        session_owner = event.pop('_session_owner', None)
+                        if session_owner and not verified:
+                            row = db.execute('SELECT id,username FROM users WHERE id=?', (session_owner,)).fetchone()
+                            if row:
+                                uid, name = row['id'], row['username']
                         if token_hash and not uid:
                             row = db.execute('SELECT u.id,u.username FROM sessions s JOIN users u ON u.id=s.user_id '
                                              'WHERE s.access_hash=? OR s.refresh_hash=?',
@@ -227,12 +239,17 @@ class RequestLog:
                     peer = str(ipaddress.ip_address((scope.get('client') or ('',))[0]))
                 except ValueError:
                     peer = ''
-                recorder.put(dict(event_id=str(uuid.uuid4()), at=recorder.auth.now(), kind='auth',
+                auth_reason = state.get('_diag_auth_reason')
+                flavor = headers.get(b'x-studio-flavor', b'')
+                app = 'batch' if flavor == b'batch' else 'studio' if flavor in (b'all',b'v34',b'v61') else ''
+                recorder.put(dict(application=app,event_id=str(uuid.uuid4()), at=recorder.auth.now(), kind='auth',
+                    auth_reason=auth_reason if auth_reason in AUTH_REASONS else '',
                     operation=action, outcome='success' if status < 400 else 'error', status=status,
                     duration_ms=round((time.monotonic()-started)*1000), request_id=request_id,
                     device=state.get('_diag_device', ''), version=version, peer=peer,
                     category='none' if status < 400 else ('authentication' if status in (401,403) else 'http'),
                     _username=state.get('_diag_username', ''), _session_hash=state.get('_diag_session', ''),
+                    _session_owner=state.get('_diag_session_owner'),
                     _user_id=state.get('_diag_user')))
 
 
@@ -242,13 +259,15 @@ def report(body: Report, request: Request, authorization: str = Header(default='
     parts = authorization.split()
     if len(parts) != 2 or parts[0].lower() != 'bearer' or not 40 <= len(parts[1]) <= 128:
         raise AuthError(401, 'invalid_session', '请先登录')
-    user = auth.verify(parts[1], body.device_id)['user']
+    application = request_application(request)
+    user = auth.verify(parts[1], body.device_id, application)['user']
     auth.rate([('diagnostics:' + user['id'], 600)])
     with auth.store.connect(write=True) as db:
         for item in body.events:
             event = item.model_dump()
             event['device'] = digest(body.device_id)[:16]
             event['identity'] = 'reported'
+            event['application'] = application
             event['client_dropped_since_start'] = body.dropped
             event['client_recording_error'] = body.recording_error
             save(db, user['id'], user['username'], 'client', event, auth.now())
@@ -264,7 +283,7 @@ def javascript():
 @router.get('/admin/api/users/{name}/diagnostics')
 def view(name: str, request: Request, page: int = 1, source: str = '', outcome: str = '',
          kind: str = '', hours: int = 24, request_id: str = '', upstream_request_id: str = '',
-         usage_event_id: str = ''):
+         usage_event_id: str = '', application: Literal['studio','batch'] | None = None):
     from .provisioning import user_id
     from .service import username
     current(request)
@@ -277,6 +296,9 @@ def view(name: str, request: Request, page: int = 1, source: str = '', outcome: 
             (usage_event_id and not re.fullmatch(r'[a-f0-9-]{36}', usage_event_id))):
         raise AuthError(422, 'invalid_filter', '诊断筛选参数不正确')
     where, args = 'username=? AND received_at>=?', [username(name), auth.now()-hours*3600]
+    if application:
+        where += " AND json_extract(payload,'$.application')=?"
+        args.append(application)
     for key, value in [('source', source), ('outcome', outcome), ('kind', kind), ('request_id', request_id)]:
         if value:
             where += ' AND '+key+'=?'

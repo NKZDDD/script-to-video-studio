@@ -2,7 +2,33 @@
 
 let teamPage = 1, teamRequest = 0, editingOwner = null;
 
+let teamApplication = '';
+function renderTeamApplications(apps, selected='') {
+  teamApplication = apps.includes(selected) ? selected : apps.length===1 ? apps[0] : '';
+  const options = apps.length===2 ? ['', ...apps] : apps;
+  const nav = $('#team-apps');
+  nav.replaceChildren(...options.map(id=>{
+    const button=document.createElement('button');
+    button.textContent=id?appNames[id]:'合计';
+    button.dataset.app=id;
+    button.setAttribute('aria-pressed',String(id===teamApplication));
+    return button;
+  }));
+  $('#open-tasks').hidden=!apps.includes('batch') || teamApplication==='studio';
+  $('#team-scope').textContent=teamApplication
+    ? '显示该应用已上报的生成次数。旧记录未标记应用时只计入合计。'
+    : '合计包含尚未标记应用的历史用量。';
+}
+document.querySelector('#team-apps').onclick=event=>{
+  const button=event.target.closest('[data-app]');
+  if(!button||!accountCsrf||button.dataset.app===teamApplication)return;
+  teamApplication=button.dataset.app;teamPage=1;
+  $('#team-results').replaceChildren();safe(loadTeam);
+};
 function clearTeam() {
+  teamApplication='';
+  document.querySelector('#team-apps').replaceChildren();
+  document.querySelector('#open-tasks').hidden=true;
   teamRequest++;
   teamPage = 1;
   document.querySelector('#team-days').value = '0';
@@ -26,8 +52,17 @@ function usageCard(account, own, now) {
 
 async function loadTeam() {
   const ticket = ++teamRequest;
-  const data = await api('team/members?page='+teamPage+'&days='+$('#team-days').value);
+  const params = new URLSearchParams({page:String(teamPage),days:$('#team-days').value});
+  if(teamApplication)params.set('application',teamApplication);
+  let data;
+  try{data=await api('team/members?'+params);}
+  catch(error){
+    if(error.code!=='application_not_granted'||ticket!==teamRequest)throw error;
+    params.delete('application');
+    data=await api('team/members?'+params);
+  }
   if (ticket !== teamRequest || !accountCsrf) return;
+  renderTeamApplications(data.applications,data.application);
   const pages = Math.max(1, Math.ceil(data.total / 50));
   if (teamPage > pages) { teamPage = pages; return loadTeam(); }
   $('#team-results').innerHTML = '<h2>我的用量</h2>'+usageCard(data.self,true,data.server_time)
@@ -46,7 +81,7 @@ document.querySelector('#team-results').onclick = event => {
   const button = event.target.closest('[data-disable]');
   if (!button) return;
   const name = button.dataset.disable;
-  if (!confirm(`停用子账号 ${name}？Studio 和对外批量版都会撤销该账号的登录，恢复使用需联系管理员。`)) return;
+  if (!confirm(`停用子账号 ${name}？该子账号在各应用的登录都会被撤销，恢复使用需联系管理员。`)) return;
   safe(async () => {
     button.disabled = true;
     try {

@@ -6,7 +6,7 @@ from pydantic import Field
 
 from .admin import Body, WEB, current, record
 from .adapter_format import PROTOCOL, digest, encode, select, validate
-from .service import AuthError
+from .service import AuthError, request_application
 
 router = APIRouter()
 
@@ -108,7 +108,7 @@ def download(body: Download, request: Request, authorization: str = Header(defau
     if len(parts) != 2 or parts[0].lower() != 'bearer' or not 40 <= len(parts[1]) <= 128:
         raise AuthError(401, 'invalid_session', '请先登录')
     auth = request.app.state.auth
-    result = auth.verify(parts[1], body.device_id)
+    result = auth.verify(parts[1], body.device_id, request_application(request))
     auth.rate([('adapters:'+result['user']['id'], 300)])
     bundle, missing = assigned_bundle(auth, result['user']['id'])
     if bundle is None or missing or digest(bundle) != body.sha256:

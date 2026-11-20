@@ -1,4 +1,10 @@
-# Respect Studio 登录校验服务端 1.13.0
+# Respect 账号服务端 1.16.0
+
+管理员可以分别配置 Respect Studio 和批量创作的登录权限。普通用户登录后看到已开通的应用。升级步骤见[应用权限说明](APPLICATION-ACCESS-UPGRADE.md)。
+
+1.15.0 在账号中心加入批量任务查询和私有 R2 永久归档。完整提示词按账号归属授权查询，历史日志写入归档并完成回读校验后才回收本地副本。部署顺序和验收方法见[任务中心升级说明](TASK-CENTER-UPGRADE.md)。
+
+1.14.0 支持主账号和直属子账号共用登录页面，按角色查看用量和停用子账号。见[账号权限升级说明](ACCOUNT-ROLES-UPGRADE.md)。
 
 1.13.0 在 Key 库绑定模型时展示服务商自己的模型成功率、样本数、平均耗时和更新时间。客户端 2026.11.05.1 的生产页、备用模型及创建向导也可查看。统计后台缓存，不阻塞生产；无需新增 Key 或迁移数据库。现有 1.12.0 升级需新增 certifi 依赖，见 [升级与发布说明](MODEL-STATISTICS-UPGRADE.md)。
 
@@ -156,7 +162,7 @@ runuser -u studioauth -- .venv/bin/python -m studio_auth.manage set customer01 -
 runuser -u studioauth -- .venv/bin/python -m studio_auth.manage add-admin operator
 ```
 
-交互输入两次至少 12 位的密码。`operator` 是平台管理员。管理员可在网页开通普通账号，并在子账号所在行点击「子账号归属」指定主账号。普通用户从同一页面登录，查看自己与直属子账号在两款应用的合并用量，并可停用直属子账号。详见[账号中心升级说明](ACCOUNT-ROLES-UPGRADE.md)。
+交互输入两次至少 12 位的密码。`operator` 是平台管理员。管理员可在网页开通普通账号，并在子账号所在行点击「子账号归属」指定主账号。普通用户从同一页面登录，查看自己与直属子账号在已开通应用的用量，并可停用直属子账号。详见[账号中心升级说明](ACCOUNT-ROLES-UPGRADE.md)。
 
 管理员登录最长 8 小时，退出立即失效。管理员忘记密码时在终端执行 `password-admin operator`，重置会撤销该管理员全部管理会话。当前不提供网页创建管理员或自助注册。
 

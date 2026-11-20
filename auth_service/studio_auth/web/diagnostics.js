@@ -14,7 +14,7 @@
  <p id="diagnostics-message" role="status"></p><div class="table-wrap"><table><thead><tr><th>发生 / 收到时间</th><th>来源 / 操作</th><th>耗时 / 结果</th><th>错误类型</th><th>设备 / 版本 / 目标</th><th>请求编号</th></tr></thead><tbody id="diagnostics-rows"></tbody></table></div>
  <div class="pager"><span id="diagnostics-count"></span><button id="diagnostics-prev">上一页</button><button id="diagnostics-next">下一页</button><button id="diagnostics-export">导出当前页 JSON</button></div>
  <p class="help">登录请求可用相同编号对照客户端总耗时和服务端处理耗时；差值还包含代理、传输及客户端处理，不能据此单独认定哪方网络故障。LLM、生产任务耗时包含等待、轮询和重试，并非单次 HTTP 耗时。本地操作耗时包含磁盘读写，不代表网络耗时。</p>
- <p class="help">仅保留最近 30 天且全站最多 50,000 条诊断。超限删除最旧记录。登录失败显示的账号可能只是请求方填写的名称。不会记录密码、Key、提示词、请求正文或素材路径。</p>`;
+ <p class="help">此页用于查询近期诊断。超过 30 天或全站 50,000 条的记录，归档校验成功后可在「任务中心 → 永久日志归档」下载。登录失败显示的账号可能只是请求方填写的名称。诊断不记录密码、Key、提示词、请求正文或素材路径。</p>`;
  document.body.append(dialog);
  const q=s=>dialog.querySelector(s),form=q('#diagnostics-filter');
  let account='',page=1,total=0,generation=0,exportData=null;
@@ -22,6 +22,23 @@
    none:'—',dns:'DNS 解析失败',tls:'TLS / 证书错误',timeout:'超时',connection:'连接失败',http:'HTTP 错误',
    authentication:'认证拒绝',validation:'响应或参数格式异常',cancelled:'已取消',unknown:'未分类错误'};
  const stages={authorize:'授权检查',references:'参考图处理 / 上传',submit:'提交生成',query:'查询结果',request:'接口请求',download:'下载结果',complete:'完成'};
+ const authLabels={login:'账号登录',verify:'验证会话',refresh:'续期',logout:'退出登录',adapters:'拉取适配包',
+   ...(typeof revocationReasons==='undefined'?{}:revocationReasons),
+   login_page:'显示登录页',page_restored:'恢复工作台',session_cleared:'清除本地会话',
+   access_expired:'访问凭证已到续期时间',invalid_session:'会话无效',invalid_credentials:'账号或密码错误',
+   application_removed:'应用权限已收回',application_not_granted:'未开通当前应用',application_mismatch:'会话所属应用不匹配',session_revoked:'服务端会话已撤销',session_expired:'服务端会话已到期',session_not_found:'凭证未匹配到会话',
+   device_mismatch:'设备标识不匹配',refresh_reused:'续期凭证已被使用',refresh_failed:'续期失败',
+   verify_rejected:'验证被拒绝',auth_unavailable:'登录服务通信异常',auth_response_invalid:'登录响应格式异常',
+   client_restarted:'本地程序已重新启动',local_session_missing:'本地会话已失效',login_required:'需要登录',
+   local_status_unreachable:'无法读取本地登录状态',workspace_load_failed:'本地工作台加载失败',
+   manual_logout:'用户主动退出',new_login:'用户发起新的登录',login_setup_failed:'登录初始化失败',
+   account_expired:'账号已到期',account_disabled:'账号已停用',device_limit:'设备名额已满',
+   auth_busy:'登录服务繁忙',rate_limited:'请求过于频繁',configuration_invalid:'账号配置加载失败',
+   client_unregistered:'构建未登记',update_required:'需要升级客户端',other_error:'其他错误'};
+ function operationLabel(e){
+   if(e.kind==='auth')return String(e.operation).split('.').map(v=>Object.hasOwn(authLabels,v)?authLabels[v]:v).join(' · ');
+   return stages[e.operation]||e.operation;
+ }
  const hints={proxy_connection:'代理连接中断',model_missing:'服务商未读到模型参数',single_reference_only:'此通道只接受 1 张参考图，未开启 Blend',r2_unauthorized:'账号未获 R2 上传授权',r2_unavailable:'R2 上传配置不可用',bad_gateway:'网关返回 502；需核对是否已创建任务'};
  const results={not_submitted:'未进入生成提交',attempted:'已尝试提交',submitted:'已提交',completed:'完成',failed:'明确失败',pending:'待取回',unknown:'结果待确认'};
  const timingLabels={materials:'材料与版本',references:'音视频引用',outputs_scan:'产物目录扫描',outputs_validate:'产物内容校验',history:'历史批次',capabilities:'模型能力',configuration:'项目配置',consistency:'读取一致性检查',assemble_response:'响应组装',lock_wait:'锁等待',json_encode:'JSON 编码',response_write:'响应发送',tasks:'任务数',files_read:'实际文件读取',cache_hits:'文件缓存命中',directories_scanned:'目录扫描',outputs_checked:'产物重新校验',outputs_reused:'产物校验复用',snapshot_hit:'快照命中',refresh_retries:'并发变化重试'};
@@ -41,13 +58,14 @@
  }
  async function refresh(){
    const ticket=++generation,params=new URLSearchParams(new FormData(form));params.set('page',String(page));
+   if(adminApplication)params.set('application',adminApplication);
    exportData=null;q('#diagnostics-message').textContent='正在读取记录…';
    try{const d=await api('users/'+encodeURIComponent(account)+'/diagnostics?'+params);
      if(ticket!==generation||!dialog.open)return;
      total=d.total;exportData={account,page,filters:Object.fromEntries(params),...d};
      q('#diagnostics-message').textContent=d.server_recording_error?'服务端诊断写入异常，部分记录可能缺失。':d.server_dropped_since_start?`本次服务运行期间有 ${d.server_dropped_since_start} 条诊断未保存（队列满或存储异常）。`:'';
      q('#diagnostics-rows').innerHTML=d.events.map(e=>`<tr><td>${esc(date(e.at))}<br><small>收到：${esc(date(e.received_at))}</small></td>
-       <td>${e.source==='server'?'服务端收到':'客户端上报'}<br>${esc(labels[e.kind])} · ${esc(stages[e.operation]||e.operation)}${e.identity==='claimed'?'<br><small>账号名称未经认证</small>':''}${e.production?'<br>'+esc(e.production.key_name||e.production.provider)+' · '+esc(e.production.model):''}</td>
+       <td>${e.source==='server'?'服务端收到':'客户端上报'}<br>${esc(labels[e.kind])} · ${esc(operationLabel(e))}${e.auth_reason?'<br>'+esc(authLabels[e.auth_reason]||e.auth_reason):''}${e.identity==='claimed'?'<br><small>账号名称未经认证</small>':''}${e.production?'<br>'+esc(e.production.key_name||e.production.provider)+' · '+esc(e.production.model):''}</td>
        <td>${(e.duration_ms/1000).toFixed(3)} 秒<br>${esc(results[e.production?.result_state]||(e.outcome==='error'?'失败':'成功'))}${e.status?' · HTTP '+esc(e.status):''}${timing(e)}</td>
        <td>${esc(labels[e.category]||e.category)}${e.production?.error_hint?'<br>'+esc(hints[e.production.error_hint]||e.production.error_hint):''}${e.client_recording_error?'<br>客户端暂存异常':''}${e.client_dropped_since_start?'<br>客户端诊断缺失 '+esc(e.client_dropped_since_start)+' 条':''}</td><td>${esc(e.device||'—')}<br>${esc(e.version||'版本未提供')}<br>${esc(e.host||e.peer||'—')}</td>
        <td>${e.production?.upstream_request_id?'服务商：'+esc(e.production.upstream_request_id)+'<br>':''}${esc(e.request_id||'—')}</td></tr>${e.production?'<tr class="production-detail"><td colspan="6">'+production(e)+'</td></tr>':''}`).join('')||'<tr><td colspan="6">暂无匹配记录。客户端诊断需要升级客户端；断网期间不会实时到达后台。</td></tr>';
@@ -63,6 +81,6 @@
  document.querySelector('#users').addEventListener('click',e=>{
    const b=e.target.closest('[data-action="diagnostics"]');if(!b)return;e.stopImmediatePropagation();
    account=rows[Number(b.dataset.index)].username;page=1;form.reset();
-   q('#diagnostics-title').textContent='请求诊断 · '+account;dialog.showModal();refresh();
+   q('#diagnostics-title').textContent='请求诊断 · '+account+(adminApplication?' · '+appNames[adminApplication]:'');dialog.showModal();refresh();
  },true);
 })();

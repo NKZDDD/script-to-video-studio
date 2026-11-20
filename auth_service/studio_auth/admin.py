@@ -1,6 +1,7 @@
 """Browser administration, with separate principals and HTTPS-only cookie sessions."""
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 import secrets
 import sqlite3
 
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .service import AuthError, PASSWORDS, PASSWORD_SLOTS, digest, username, validate_password
+from .service import APPLICATIONS, AuthError, PASSWORDS, PASSWORD_SLOTS, applications_for, digest, username, validate_password
 
 COOKIE = '__Host-studio_admin'
 WEB = Path(__file__).parent / 'web'
@@ -56,12 +57,14 @@ class Credentials(Body):
 
 
 class NewUser(Credentials):
+    applications: list[Literal['studio','batch']] = Field(default_factory=lambda:list(APPLICATIONS), min_length=1, max_length=2)
     password: str = Field(min_length=12, max_length=128)
     expires_at: int | None = Field(default=None, ge=0, le=253402300799)
     max_devices: int = Field(default=0, ge=0, le=100000)
 
 
 class UpdateUser(Body):
+    applications: list[Literal['studio','batch']] | None = Field(default=None, min_length=1, max_length=2)
     enabled: bool | None = None
     expires_at: int | None = Field(default=None, ge=0, le=253402300799)
     max_devices: int | None = Field(default=None, ge=0, le=100000)
@@ -155,17 +158,19 @@ def login(body: Credentials, request: Request, response: Response):
         else:
             auth.checked_login_account(db, user, rehash)
             db.execute('INSERT INTO team_sessions VALUES(?,?,?)', (digest(token), user['id'], auth.now()+8*3600))
+        apps = list(APPLICATIONS) if is_admin else applications_for(db, user['id'])
     response.set_cookie(COOKIE, token, max_age=8*3600, secure=True, httponly=True, samesite='strict', path='/')
     if is_admin:
         record(request, body.username, 'login', body.username)
-    return {'username': body.username, 'role': 'admin' if is_admin else 'user', 'csrf_token': digest('csrf:'+token)}
+    return {'username': body.username, 'role': 'admin' if is_admin else 'user', 'csrf_token': digest('csrf:'+token), 'applications': apps}
 
 
 @router.get('/admin/api/me')
 def me(request: Request):
     with request.app.state.auth.store.connect() as db:
         role, user, csrf = browser_session(request, db)
-    return {'username': user['username'], 'role': role, 'csrf_token': csrf}
+        apps = list(APPLICATIONS) if role=='admin' else applications_for(db,user['id'])
+    return {'username': user['username'], 'role': role, 'csrf_token': csrf, 'applications': apps}
 
 
 @router.post('/admin/api/logout')
@@ -182,18 +187,27 @@ def logout(request: Request, response: Response):
 
 
 @router.get('/admin/api/users')
-def users(request: Request, q: str = '', page: int = 1):
+def users(request: Request, q: str = '', page: int = 1, application: Literal['studio','batch'] | None = None):
     current(request)
     q = q.strip()[:64]
     page = max(1, min(page, 1000000))
     auth = request.app.state.auth
     with auth.store.connect() as db:
-        total = db.execute('SELECT COUNT(*) FROM users WHERE instr(username,?)>0', (q,)).fetchone()[0]
-        rows = db.execute('SELECT u.id,u.username,u.enabled,u.expires_at,u.max_devices,u.created_at,p.username AS owner '
-                          'FROM users u LEFT JOIN team_members t ON t.child_id=u.id LEFT JOIN users p ON p.id=t.owner_id '
-                          'WHERE instr(u.username,?)>0 ORDER BY u.created_at DESC,u.username LIMIT 50 OFFSET ?',
-                          (q, (page-1)*50)).fetchall()
-    return {'users': [dict(r) for r in rows], 'total': total, 'page': page, 'server_time': auth.now()}
+        source = ' FROM users u LEFT JOIN user_application_access a ON a.user_id=u.id '
+        where = ' WHERE instr(u.username,?)>0'
+        args = [q]
+        if application:
+            where += " AND COALESCE(a.scope,'both') IN ('both',?)"
+            args.append(application)
+        total = db.execute('SELECT COUNT(*)'+source+where, args).fetchone()[0]
+        rows = db.execute('SELECT u.id,u.username,u.enabled,u.expires_at,u.max_devices,u.created_at,p.username AS owner,a.scope'+source+
+                          ' LEFT JOIN team_members t ON t.child_id=u.id LEFT JOIN users p ON p.id=t.owner_id '+
+                          where+' ORDER BY u.created_at DESC,u.username LIMIT 50 OFFSET ?', (*args,(page-1)*50)).fetchall()
+    accounts = [dict(r) for r in rows]
+    for row in accounts:
+        scope = row.pop('scope')
+        row['applications'] = list(APPLICATIONS) if scope in (None,'both') else [scope]
+    return {'users': accounts, 'total': total, 'page': page, 'server_time': auth.now()}
 
 
 @router.post('/admin/api/users')
@@ -201,7 +215,9 @@ def create_user(body: NewUser, request: Request):
     actor, _ = current(request, csrf=True)
     try:
         with password_slot():
-            request.app.state.auth.create_user(body.username, body.password, body.expires_at, body.max_devices)
+            request.app.state.auth.create_user(body.username, body.password, body.expires_at, body.max_devices, body.applications)
+    except ValueError as exc:
+        raise AuthError(422, 'invalid_account', str(exc)) from None
     except sqlite3.IntegrityError:
         raise AuthError(409, 'user_exists', '该账号已存在') from None
     record(request, actor, 'create_user', body.username)
@@ -227,7 +243,7 @@ def update_user(name: str, body: UpdateUser, request: Request):
     actor, _ = current(request, csrf=True)
     name = target_name(name)
     values = body.model_dump(exclude_unset=True)
-    if not values or any(values[k] is None for k in ('enabled', 'max_devices') if k in values):
+    if not values or any(values[k] is None for k in ('enabled', 'max_devices', 'applications') if k in values):
         raise AuthError(422, 'invalid_update', '请选择要修改的设置')
     change(request, name, **values)
     record(request, actor, 'update_settings', name)
@@ -254,12 +270,14 @@ def revoke(name: str, request: Request):
 
 
 @router.get('/admin/api/users/{name}/sessions')
-def sessions(name: str, request: Request):
+def sessions(name: str, request: Request, application: Literal['studio','batch'] | None = None):
     current(request)
     name = target_name(name)
     auth = request.app.state.auth
     with auth.store.connect() as db:
-        rows = db.execute('SELECT s.id,s.device_name,s.created_at,s.last_seen_at,s.expires_at,s.revoked_at '
-                          'FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.username=? '
-                          'ORDER BY s.created_at DESC LIMIT 100', (name,)).fetchall()
+        rows = db.execute('SELECT s.id,s.device_name,s.created_at,s.last_seen_at,s.expires_at,s.revoked_at,r.reason,a.application '
+                          'FROM sessions s JOIN users u ON u.id=s.user_id '
+                          'LEFT JOIN session_applications a ON a.session_id=s.id '
+                          'LEFT JOIN session_revocations r ON r.session_id=s.id WHERE u.username=? AND (? IS NULL OR a.application=?) '
+                          'ORDER BY s.created_at DESC LIMIT 100', (name,application,application)).fetchall()
     return {'sessions': [dict(r) for r in rows], 'server_time': auth.now()}

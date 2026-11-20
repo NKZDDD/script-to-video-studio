@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import __version__
-from .service import AuthError, AuthService, username
+from .service import AuthError, AuthService, username, request_application
 from .settings import Settings
 
 
@@ -76,6 +76,8 @@ class Guard:
             limit = 2097152 + 64
         if scope['path'] == '/api/v1/auth/client-reports':
             limit = 262144
+        if scope['path'] == '/api/v1/auth/batch-tasks':
+            limit = 9 * 1024 * 1024
         chunks, length = [], 0
         while True:
             message = await receive()
@@ -125,12 +127,15 @@ def create_app(settings=None, *, clock=None):
         app.state.provider_monitor = Monitor(app.state.auth)
         from .key_model_catalog import KeyModelCatalog
         app.state.key_model_catalog = KeyModelCatalog()
+        from .task_archive import Archive
+        app.state.archive = Archive(app.state.auth)
         try:
             yield
         finally:
             app.state.key_model_catalog.close()
             app.state.provider_monitor.close()
             app.state.diagnostics.close()
+            app.state.archive.close()
 
     app = FastAPI(title="Respect Studio 登录服务", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -144,6 +149,8 @@ def create_app(settings=None, *, clock=None):
     app.include_router(router)
     from .team import router as team_router
     app.include_router(team_router)
+    from .task_center import router as tasks_router
+    app.include_router(tasks_router)
     from .provisioning import router as provisioning_router
     app.include_router(provisioning_router)
     from .key_library import router as key_library_router
@@ -165,6 +172,9 @@ def create_app(settings=None, *, clock=None):
 
     @app.exception_handler(AuthError)
     async def auth_error(request, exc):
+        if getattr(request.state, '_diagnostic', False):
+            request.state._diag_auth_reason = exc.diagnostic_reason or exc.code
+            request.state._diag_session_owner = exc.session_owner
         headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else {}
         if exc.retry_after:
             headers["Retry-After"] = str(exc.retry_after)
@@ -196,7 +206,7 @@ def create_app(settings=None, *, clock=None):
         from .releases import require_client
         require_client(request)
         result = request.app.state.auth.login(body.username, body.password, body.device_id,
-                                            body.device_name, request.client.host if request.client else "unknown")
+                                            body.device_name, request.client.host if request.client else "unknown", request_application(request))
         observe(request, result, body.device_id)
         return result
 
@@ -207,7 +217,7 @@ def create_app(settings=None, *, clock=None):
         parts = authorization.split()
         if len(parts) != 2 or parts[0].lower() != "bearer" or not 40 <= len(parts[1]) <= 128:
             raise AuthError(401, "invalid_session", "请先登录")
-        result = request.app.state.auth.verify(parts[1], body.device_id)
+        result = request.app.state.auth.verify(parts[1], body.device_id, request_application(request))
         observe(request, result, body.device_id)
         from .provisioning import configuration
         result['provider_config'] = configuration(request.app.state.auth, result['user']['id'])
@@ -222,12 +232,12 @@ def create_app(settings=None, *, clock=None):
         from .releases import require_client
         require_client(request)
         result = request.app.state.auth.refresh(body.refresh_token, body.device_id,
-                                              request.client.host if request.client else "unknown")
+                                              request.client.host if request.client else "unknown", request_application(request))
         observe(request, result, body.device_id)
         return result
 
     @app.post("/api/v1/auth/logout")
     def logout(body: Refresh, request: Request):
-        return request.app.state.auth.logout(body.refresh_token, body.device_id)
+        return request.app.state.auth.logout(body.refresh_token, body.device_id, request_application(request))
 
     return app

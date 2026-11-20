@@ -17,7 +17,21 @@
 #owner-form .owner-history { display: flex; align-items: center; }
 .owner-history input { width: auto; }
 #owner-error { color: #9c3030; }
+#task-center { width: min(960px, 94vw); max-height: 88vh; overflow: auto; }
+#task-center form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+#task-center form label { flex: 1 1 140px; min-width: 0; }
+#task-rows details { margin: 10px 0; padding: 14px; overflow-wrap: anywhere; }
+#task-center summary { cursor: pointer; }
+#task-center .task-prompt { white-space: pre-wrap; user-select: text; }
+#log-archive { margin-top: 20px; }
 @media(max-width: 550px) {
   .team-heading { align-items: flex-start; flex-direction: column; }
   .usage-card dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+.app-tabs{display:flex;gap:.35rem;flex-wrap:wrap;margin:1rem 0}
+.app-tabs button{border-radius:9px;padding:.5rem 1rem}
+.app-tabs button[aria-pressed=true]{background:#1e4db7;color:#fff;border-color:#1e4db7}
+.app-grants{margin:1rem 0;padding:.75rem;border:1px solid #cdd7e8;border-radius:9px}
+.app-grants label{display:inline-flex;align-items:center;gap:.4rem;margin:.25rem 1rem .25rem 0}
+.app-grants input{width:auto;margin:0}

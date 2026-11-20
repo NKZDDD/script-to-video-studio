@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field, field_validator
 
 from .admin import Body, WEB, current, record
-from .service import AuthError, digest
+from .service import AuthError, digest, request_application, require_application
 from .provider_probe import clean_url, probe, same_origin
 from .monitor_catalog import active_catalog, resolve, rule_digest
 
@@ -109,8 +109,10 @@ def definitions(auth, uid=None, *, secrets=False):
 
 
 def prune(db, now):
-    db.execute('DELETE FROM provider_probe_results WHERE received_at<?', (now - RETENTION,))
-    db.execute('DELETE FROM provider_probe_results WHERE id <= (SELECT MAX(id)-? FROM provider_probe_results)', (MAX_ROWS,))
+    from .task_archive import eligible
+    verified = eligible('provider_probe_results')
+    db.execute(f'DELETE FROM provider_probe_results WHERE {verified} AND received_at<?', (now - RETENTION,))
+    db.execute(f'DELETE FROM provider_probe_results WHERE {verified} AND id <= (SELECT MAX(id)-? FROM provider_probe_results)', (MAX_ROWS,))
 
 
 def save_result(db, spec, source, event, now, uid='', username='', device=''):
@@ -333,9 +335,10 @@ def client_user(request, token, device):
                     or session['device_hash'] != digest(device)):
                 raise AuthError(401, 'invalid_session', '监测会话已失效，请重新登录')
             user = db.execute('SELECT * FROM users WHERE id=?', (session['user_id'],)).fetchone()
+            require_application(db, session["user_id"], request_application(request), session["id"])
             auth._account(user)
             return auth.public_user(user), parts[1]
-    verified = auth.verify(parts[1], device)
+    verified = auth.verify(parts[1], device, request_application(request))
     return verified['user'], None
 
 

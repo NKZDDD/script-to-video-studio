@@ -6,9 +6,9 @@
  const dialog=document.createElement('dialog');
  dialog.id='release-manager';
  dialog.setAttribute('aria-labelledby','release-title');
- const applications={studio:'Respect Studio',batch:'对外批量版'};
+ const applications={studio:'Respect Studio',batch:'批量创作'};
  let application='studio';
- const allFlavors={all:'全体系',v34:'电影级十七章',v61:'通用十二环节',batch:'对外批量版'};
+ const allFlavors={all:'全体系',v34:'电影级十七章',v61:'通用十二环节',batch:'批量创作'};
  let flavors={all:allFlavors.all,v34:allFlavors.v34,v61:allFlavors.v61};
  const defaultFlavor=()=>application==='batch'?'batch':'all';
  const checkImport=r=>{if(!Object.hasOwn(flavors,r.flavor)||(r.application&&r.application!==application))throw new Error('此清单属于其他应用，请先切换应用再导入');};
@@ -21,7 +21,7 @@
    <div><p class="release-eyebrow">RESPECT STUDIO</p><h2 id="release-title">客户端版本</h2></div>
    <div class="release-header-actions"><span class="release-state" data-state-badge></span><button type="button" class="release-close" data-close aria-label="关闭版本管理">×</button></div>
  </div>
- <div class="release-application"><label>管理应用<select data-application aria-describedby="release-application-help"><option value="studio">Respect Studio</option><option value="batch">对外批量版</option></select></label><p id="release-application-help">切换要管理更新的应用。同一账号可登录两个应用，Key 池共用。</p></div>
+ <div class="release-application"><label>管理应用<select data-application aria-describedby="release-application-help"><option value="studio">Respect Studio</option><option value="batch">批量创作</option></select></label><p id="release-application-help">版本与更新策略按应用独立管理。</p></div>
  <nav class="release-tabs" role="tablist" aria-label="版本管理模块">
    <button type="button" role="tab" id="release-tab-overview" aria-controls="release-overview" aria-selected="true" data-view="overview">版本概览</button>
    <button type="button" role="tab" id="release-tab-statistics" aria-controls="release-statistics" aria-selected="false" tabindex="-1" data-view="statistics">版本统计</button>
@@ -267,8 +267,10 @@
    }
  };
 
- dialog.querySelector('[data-application]').onchange=()=>safe(async()=>{
-   application=dialog.querySelector('[data-application]').value;
+ const appSelector=dialog.querySelector('[data-application]');
+ async function selectApplication(value){
+   application=value;
+   appSelector.value=value;
    flavors=application==='batch'?{batch:allFlavors.batch}:{all:allFlavors.all,v34:allFlavors.v34,v61:allFlavors.v61};
    statsRequest++;statsPage=1;statsVersion='';
    for(const select of [form.elements.flavor,testForm.elements.flavor,stats('flavor'),dialog.querySelector('[data-build-filter]')]){
@@ -282,7 +284,8 @@
    stats('content').hidden=true;
    await refresh();fill(catalog.releases.find(r=>r.flavor===defaultFlavor())||{flavor:defaultFlavor()});
    showView('overview');
- });
+ }
+ appSelector.onchange=()=>safe(()=>selectApplication(appSelector.value));
  dialog.querySelector('[data-build-filter]').onchange=showBuilds;
  toggle.onclick=async()=>{
    toggle.disabled=true;
@@ -295,7 +298,9 @@
  };
  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
  button.onclick=()=>safe(async()=>{
-   await refresh();fill(catalog.releases.find(r=>r.flavor===defaultFlavor())||{flavor:defaultFlavor()});
+   const scope=typeof adminApplication==='string'?adminApplication:'';
+   appSelector.disabled=Boolean(scope);
+   await selectApplication(scope||application);
    feedback(status,'');feedback(policyStatus,'');showView('overview');dialog.showModal();
  });
  testForm.elements.manifest.onchange=async e=>{

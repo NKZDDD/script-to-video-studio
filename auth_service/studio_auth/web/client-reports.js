@@ -14,7 +14,7 @@
  const stages={submit:'提交生成',query:'查询结果',download:'下载产物',complete:'任务结束',request:'请求'};
  const categories={none:'—',dns:'DNS',tls:'TLS',timeout:'超时',connection:'连接失败',authentication:'认证拒绝',http:'HTTP 错误',validation:'格式异常',unknown:'未分类错误',cancelled:'已取消'};
  let account='',page=1,generation=0,report=null;
- async function refresh(){const ticket=++generation,params=new URLSearchParams(new FormData(form));params.set('page',String(page));q('#reports-message').textContent='正在读取…';
+ async function refresh(){const ticket=++generation,params=new URLSearchParams(new FormData(form));params.set('page',String(page));if(adminApplication)params.set('application',adminApplication);q('#reports-message').textContent='正在读取…';
   try{const d=await api('users/'+encodeURIComponent(account)+'/client-reports?'+params);if(ticket!==generation||!dialog.open)return;
    q('#reports-message').textContent='';q('#reports-list').innerHTML=`<div class="table-wrap"><table><thead><tr><th>上报 / 收到时间</th><th>设备 / 版本</th><th>问题 / 记录数</th><th>上报编号</th></tr></thead><tbody>${d.reports.map(r=>`<tr><td>${esc(date(r.created_at))}<br><small>收到 ${esc(date(r.received_at))}</small></td><td>${esc(r.device)}<br>${esc(r.snapshot.version)}</td><td>${esc(reasons[r.reason])}<br>${r.events} 条 · ${r.errors} 条失败</td><td><button data-report="${esc(r.report_id)}">查看报告</button><br><small>${esc(r.report_id)}</small></td></tr>`).join('')||'<tr><td colspan="4">暂无报告。请用户在升级后的客户端点击“上报日志”。</td></tr>'}</tbody></table></div>`;
    q('#reports-count').textContent=`共 ${d.total} 份，第 ${page} / ${Math.max(1,Math.ceil(d.total/25))} 页`;q('#reports-prev').disabled=page<=1;q('#reports-next').disabled=page*25>=d.total;
@@ -34,5 +34,5 @@
  form.onsubmit=e=>{e.preventDefault();page=1;refresh();};q('#reports-prev').onclick=()=>{page--;refresh();};q('#reports-next').onclick=()=>{page++;refresh();};
  q('#reports-close').onclick=()=>dialog.close();dialog.onclose=()=>{generation++;report=null;q('#reports-list').replaceChildren();q('#report-events').replaceChildren();q('#report-summary').replaceChildren();};
  window.addEventListener('studio-admin-auth',()=>dialog.close());
- document.querySelector('#users').addEventListener('click',e=>{const b=e.target.closest('[data-action="client-reports"]');if(!b)return;e.stopImmediatePropagation();account=rows[Number(b.dataset.index)].username;page=1;report=null;form.reset();q('#report-detail').hidden=true;q('#reports-title').textContent='客户端日志 · '+account;dialog.showModal();refresh();},true);
+ document.querySelector('#users').addEventListener('click',e=>{const b=e.target.closest('[data-action="client-reports"]');if(!b)return;e.stopImmediatePropagation();account=rows[Number(b.dataset.index)].username;page=1;report=null;form.reset();q('#report-detail').hidden=true;q('#reports-title').textContent='客户端日志 · '+account+(adminApplication?' · '+appNames[adminApplication]:'');dialog.showModal();refresh();},true);
 })();

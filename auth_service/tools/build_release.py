@@ -22,6 +22,9 @@ TOP.add("BATCH-DIAGNOSTICS-UPGRADE.md")
 TOP.add("INCREMENTAL-DIAGNOSTICS-UPGRADE.md")
 TOP.add("REFRESH-DIAGNOSTICS-UPGRADE.md")
 TOP.add("ACCOUNT-ROLES-UPGRADE.md")
+TOP.add("TASK-CENTER-UPGRADE.md")
+TOP.add("LOGIN-DIAGNOSTICS-UPGRADE.md")
+TOP.add("APPLICATION-ACCESS-UPGRADE.md")
 TREES = {"studio_auth", "deploy", "examples", "tests", "tools"}
 SUFFIXES = {".py", ".sh", ".service", ".timer", ".conf", ".html", ".css", ".js"}
 

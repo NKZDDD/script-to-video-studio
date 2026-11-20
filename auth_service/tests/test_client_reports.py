@@ -63,6 +63,10 @@ def test_manual_size_limit_and_retention(env,monkeypatch):
     assert c.post('/api/v1/auth/client-reports',content=' '*262145,headers=dict(h,**{'Content-Type':'application/json'})).status_code==413
     monkeypatch.setattr(R,'MAX_ROWS',2)
     for _ in range(3):assert c.post('/api/v1/auth/client-reports',json=report(),headers=h).status_code==200
+    from test_task_center import Bucket
+    c.app.state.archive.attach(Bucket())
+    assert c.app.state.archive.archive_page('client_reports')
+    auth.prune()
     login(c);assert c.get('/admin/api/users/customer/client-reports').json()['total']==2
     clock[0]+=R.RETENTION+1;auth.prune()
     with auth.store.connect() as db:assert db.execute('SELECT COUNT(*) FROM client_reports').fetchone()[0]==0

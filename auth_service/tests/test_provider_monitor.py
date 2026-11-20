@@ -134,10 +134,16 @@ def test_retention_bounds(env, monkeypatch):
     with auth.store.connect(write=True) as db:
         for _ in range(5):
             M.save_result(db, spec, 'server', event(spec), clock[0])
+    from test_task_center import Bucket
+    c.app.state.archive.attach(Bucket())
+    assert c.app.state.archive.archive_page('provider_probe_results')
+    with auth.store.connect(write=True) as db:
+        M.prune(db, clock[0])
         assert db.execute('SELECT COUNT(*) FROM provider_probe_results').fetchone()[0] == 2
         M.prune(db, clock[0] + M.RETENTION + 1)
         assert db.execute('SELECT COUNT(*) FROM provider_probe_results').fetchone()[0] == 0
         M.save_result(db, spec, 'server', event(spec), clock[0])
+    assert c.app.state.archive.archive_page('provider_probe_results')
     clock[0] += M.RETENTION + 1
     auth.prune()  # Scheduled maintenance also clears records when monitors are off.
     with auth.store.connect() as db:

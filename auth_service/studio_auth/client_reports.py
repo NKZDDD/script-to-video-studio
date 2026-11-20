@@ -9,7 +9,7 @@ from pydantic import Field, field_validator
 
 from .admin import Body, WEB, current
 from .diagnostics import Event
-from .service import AuthError, digest
+from .service import AuthError, digest, request_application
 
 router = APIRouter()
 RETENTION = 30 * 86400
@@ -95,8 +95,10 @@ class Report(Body):
 
 
 def prune(db, now):
-    db.execute('DELETE FROM client_reports WHERE received_at<?', (now-RETENTION,))
-    db.execute('DELETE FROM client_reports WHERE id <= (SELECT MAX(id)-? FROM client_reports)', (MAX_ROWS,))
+    from .task_archive import eligible
+    verified = eligible('client_reports')
+    db.execute(f'DELETE FROM client_reports WHERE {verified} AND received_at<?', (now-RETENTION,))
+    db.execute(f'DELETE FROM client_reports WHERE {verified} AND id <= (SELECT MAX(id)-? FROM client_reports)', (MAX_ROWS,))
 
 
 @router.post('/api/v1/auth/client-reports')
@@ -105,16 +107,18 @@ def receive(body: Report, request: Request, authorization: str = Header(default=
     parts = authorization.split()
     if len(parts) != 2 or parts[0].lower() != 'bearer' or not 40 <= len(parts[1]) <= 128:
         raise AuthError(401, 'invalid_session', '请先登录')
-    user = auth.verify(parts[1], body.device_id)['user']
+    application = request_application(request)
+    user = auth.verify(parts[1], body.device_id, application)['user']
     auth.rate([('client-reports:'+user['id'], 30)])
     data = body.model_dump(exclude_none=True)
     data['device'] = digest(data.pop('device_id'))[:16]
     data['identity'] = 'user_reported'
+    data['application'] = application
     raw = json.dumps(data, ensure_ascii=False)
     with auth.store.connect(write=True) as db:
         existing = db.execute('SELECT payload FROM client_reports WHERE user_id=? AND report_id=?',
                               (user['id'], body.report_id)).fetchone()
-        if existing and existing['payload'] != raw:
+        if existing and dict({'application': application}, **json.loads(existing['payload'])) != data:
             raise AuthError(409, 'report_conflict', '此上报编号已有不同内容，请创建新的报告')
         if not existing:
             db.execute('INSERT INTO client_reports(user_id,report_id,device,received_at,payload) VALUES(?,?,?,?,?)',
@@ -129,7 +133,8 @@ def javascript():
 
 
 @router.get('/admin/api/users/{name}/client-reports')
-def listing(name: str, request: Request, page: int = 1, device: str = ''):
+def listing(name: str, request: Request, page: int = 1, device: str = '',
+            application: Literal['studio','batch'] | None = None):
     from .provisioning import user_id
     current(request)
     auth = request.app.state.auth
@@ -137,6 +142,9 @@ def listing(name: str, request: Request, page: int = 1, device: str = ''):
     if not 1 <= page <= 1000 or not re.fullmatch(r'(?:[a-f0-9]{16})?', device):
         raise AuthError(422, 'invalid_filter', '报告筛选参数不正确')
     where, args = 'user_id=? AND received_at>=?', [uid, auth.now()-RETENTION]
+    if application:
+        where += " AND json_extract(payload,'$.application')=?"
+        args.append(application)
     if device:
         where += ' AND device=?'
         args.append(device)

@@ -12,7 +12,7 @@ from pydantic import Field, field_validator
 
 from .admin import Body, current, record, target_name, WEB
 from fastapi.responses import FileResponse
-from .service import AuthError
+from .service import AuthError, request_application
 
 router = APIRouter()
 KEY_FIELDS = ('api_key', 'image_1k_api_key', 'image_4k_api_key', 'video_api_key')
@@ -132,7 +132,8 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
     parts = authorization.split()
     if len(parts) != 2 or parts[0].lower() != 'bearer':
         raise AuthError(401, 'invalid_session', '请先登录')
-    result = auth.verify(parts[1], body.device_id)
+    application = request_application(request)
+    result = auth.verify(parts[1], body.device_id, application)
     uid = result['user']['id']
     auth.rate([('usage:' + uid, 3000)])
     with auth.store.connect(write=True) as db:
@@ -140,8 +141,11 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
             old = db.execute('SELECT sequence,payload FROM usage_reports WHERE user_id=? AND event_id=?',
                              (uid, event.event_id)).fetchone()
             payload = event.model_dump()
+            payload['application'] = application
             if old:
                 previous = json.loads(old['payload'])
+                if previous.get('application', application) != application:
+                    raise AuthError(409, 'usage_conflict', '用量记录所属应用不匹配')
                 if any(previous.get(k, '') != payload[k] for k in ('provider', 'model', 'kind', 'source', 'assignment_id', 'key_id', 'key_name', 'started_at', 'resumed')):
                     raise AuthError(409, 'usage_conflict', '用量记录标识冲突')
                 if old['sequence'] >= event.sequence:
@@ -154,7 +158,7 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
 
 @router.get('/admin/api/users/{name}/usage')
 def usage(name: str, request: Request, page: int = 1, provider: str = '', source: str = '', key_id: str = '',
-          since: int = 0, until: int = 253402300799, export: bool = False):
+          since: int = 0, until: int = 253402300799, export: bool = False, application: Literal['studio','batch'] | None = None):
     current(request)
     auth = request.app.state.auth
     uid = user_id(auth, name)
@@ -163,6 +167,9 @@ def usage(name: str, request: Request, page: int = 1, provider: str = '', source
     # JSON fields are fixed expressions; all supplied values are bound parameters.
     where = "user_id=? AND json_extract(payload,'$.started_at') BETWEEN ? AND ?"
     args = [uid, since, until]
+    if application:
+        where += " AND json_extract(payload,'$.application')=?"
+        args.append(application)
     if provider:
         where += " AND json_extract(payload,'$.provider')=?"
         args.append(provider[:64])
@@ -183,11 +190,11 @@ def usage(name: str, request: Request, page: int = 1, provider: str = '', source
                           ' ORDER BY received_at DESC,event_id LIMIT ? OFFSET ?',
                           args + [10000 if export else 50, 0 if export else (page-1)*50]).fetchall()
     # Legacy reports have no Key identity; do not infer one.
-    events = [dict({'key_id': '', 'key_name': ''}, **json.loads(r['payload']), received_at=r['received_at']) for r in rows]
+    events = [dict({'key_id': '', 'key_name': '', 'application': ''}, **json.loads(r['payload']), received_at=r['received_at']) for r in rows]
     if export:
         if total > 10000:
             raise AuthError(422, 'export_too_large', '超过 10000 条，请缩小时间范围后导出')
-        fields = list(Usage.model_fields) + ['received_at']
+        fields = list(Usage.model_fields) + ['application', 'received_at']
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(fields)

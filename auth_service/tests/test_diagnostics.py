@@ -55,7 +55,47 @@ def test_failed_login_is_unverified_claim_and_verify_error_has_account(env):
     data = account(c, outcome='error').json()['events']
     assert len(data) == 2
     assert {e['identity'] for e in data} == {'claimed', 'session'}
+    assert {e['auth_reason'] for e in data} == {'invalid_credentials', 'device_mismatch'}
     assert all(e['status'] == 401 for e in data)
+
+
+def test_expired_verify_and_refresh_still_join_to_correct_account(env):
+    c, auth, clock = env
+    pair = auth.login('customer', PASSWORD, DEVICE, 'batch', 'test')
+    clock[0] = pair['access_expires_at']
+    rid = str(uuid.uuid4())
+    r = c.post('/api/v1/auth/verify', headers={'Authorization':'Bearer '+pair['access_token'],
+        'X-Studio-Request-ID':rid}, json={'device_id':DEVICE})
+    assert r.status_code == 401 and r.json()['error']['code'] == 'access_expired'
+    rotated = c.post('/api/v1/auth/refresh', json={'device_id':DEVICE, 'refresh_token':pair['refresh_token']}).json()
+    item = event(request_id=rid, status=401)
+    item.update(operation='verify.access_expired', category='authentication')
+    assert c.post('/api/v1/auth/diagnostics', headers={'Authorization':'Bearer '+rotated['access_token']},
+                  json={'device_id':DEVICE, 'events':[item]}).json()['accepted'] == [item['event_id']]
+    auth.logout(rotated['refresh_token'], DEVICE)
+    r = c.post('/api/v1/auth/verify', headers={'Authorization':'Bearer '+rotated['access_token']},
+               json={'device_id':DEVICE})
+    assert r.status_code == 401 and 'session_revoked' not in r.text
+    flush(c)
+    login(c)
+    joined = account(c, request_id=rid).json()['events']
+    assert {e['source'] for e in joined} == {'client','server'}
+    assert next(e for e in joined if e['source']=='server')['auth_reason'] == 'access_expired'
+    assert 'manual_logout' in {e['auth_reason'] for e in account(c, source='server').json()['events']}
+
+
+def test_relogin_records_exact_previous_session_and_revocation_time(env):
+    c, auth, clock = env
+    old = auth.login('customer', PASSWORD, DEVICE, 'batch', 'test')
+    clock[0] += 10
+    other = auth.login('customer', PASSWORD, 'device-other-12345', 'batch', 'test')
+    current = auth.login('customer', PASSWORD, DEVICE, 'batch', 'test')
+    auth.manage_user('customer', revoke=True)
+    login(c)
+    rows = {s['id']:s for s in c.get('/admin/api/users/customer/sessions').json()['sessions']}
+    assert rows[old['session_id']]['reason'] == 'same_device_login'
+    assert rows[old['session_id']]['revoked_at'] == clock[0]
+    assert all(rows[s['session_id']]['reason'] == 'admin_revoked' for s in (other,current))
 
 
 def test_client_reports_bound_to_authenticated_account_idempotent_and_private(env):
@@ -87,6 +127,10 @@ def test_retention_and_row_cap(env, monkeypatch):
     with auth.store.connect(write=True) as db:
         for i in range(6):
             D.save(db, 'test', 'customer', 'client', event(), clock[0]-i)
+    from test_task_center import Bucket
+    c.app.state.archive.attach(Bucket())
+    assert c.app.state.archive.archive_page('request_diagnostics')
+    with auth.store.connect(write=True) as db:
         D.prune(db, clock[0])
         assert db.execute('SELECT COUNT(*) FROM request_diagnostics').fetchone()[0] == 3
     clock[0] += D.RETENTION+1
@@ -209,6 +253,7 @@ function element(id){if(!elements.has(id))elements.set(id,{innerHTML:'',textCont
  reset(){this.fields={hours:'24',source:'',outcome:'',kind:'',request_id:''};},
  replaceChildren(){this.innerHTML='';},showModal(){this.open=true;},close(){this.open=false;this.onclose?.();},
  querySelector:element,addEventListener(type,fn){listener=fn;}});return elements.get(id);}
+const adminApplication='batch',appNames={batch:'批量创作'};
 global.document={createElement(){dialog=element('dialog');return dialog;},body:{append(){}},querySelector:element};
 global.FormData=class{constructor(form){this.fields=form.fields;}*[Symbol.iterator](){yield* Object.entries(this.fields);}};
 global.rows=[{username:'customer'}];global.esc=v=>String(v??'').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -224,7 +269,7 @@ global.api=async path=>{requests.push(path);if(deferred)return await new Promise
 (async()=>{
  const tick=()=>new Promise(r=>setImmediate(r));let stopped=false;
  listener({target:{closest:()=>({dataset:{index:'0'}})},stopImmediatePropagation(){stopped=true;}});
- await tick();assert(stopped&&dialog.open);assert(requests[0].startsWith('users/customer/diagnostics?'));
+ await tick();assert(stopped&&dialog.open);assert(requests[0].startsWith('users/customer/diagnostics?'));assert(requests[0].includes('application=batch'));
  assert(element('#diagnostics-rows').innerHTML.includes('&lt;script&gt;'));
  assert(!element('#diagnostics-rows').innerHTML.includes('<script>'));
  assert(element('#diagnostics-rows').innerHTML.includes('&lt;img-model&gt;'));

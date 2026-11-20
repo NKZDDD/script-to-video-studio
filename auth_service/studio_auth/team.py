@@ -1,11 +1,12 @@
 """Account-scoped dashboard and administrator-managed parent/child assignments."""
+from typing import Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .admin import Body, WEB, browser_session, current, target_name
-from .service import AuthError
+from .service import AuthError, applications_for
 from .store import audit
 
 router = APIRouter()
@@ -64,6 +65,8 @@ def set_owner(name: str, body: Ownership, request: Request):
             db.execute('INSERT INTO team_members(child_id,owner_id,usage_from) VALUES(?,?,?) '
                        'ON CONFLICT(child_id) DO UPDATE SET owner_id=excluded.owner_id,usage_from=excluded.usage_from',
                        (child['id'], owner['id'], 0 if body.include_history else auth.now()))
+            db.execute('INSERT OR REPLACE INTO task_bindings VALUES(?,lower(hex(randomblob(16))),?)',
+                       (child['id'], auth.now()))
         else:
             db.execute('DELETE FROM team_members WHERE child_id=?', (child['id'],))
         db.execute('INSERT INTO admin_audit(at,administrator,action,target) VALUES(?,?,?,?)',
@@ -79,12 +82,17 @@ def principal(request, db, *, csrf=False):
 
 
 @router.get('/admin/api/team/members')
-def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int = Query(0, ge=0, le=366)):
+def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int = Query(0, ge=0, le=366),
+            application: Literal['studio','batch'] | None = None):
     auth = request.app.state.auth
     with auth.store.connect() as db:
         db.execute('BEGIN')
         user = principal(request, db)
         uid = user['id']
+        apps = applications_for(db, uid)
+        if application is not None and application not in apps:
+            raise AuthError(403,'application_not_granted','此账号未开通当前应用')
+        selected = application or (apps[0] if len(apps)==1 else None)
         total = db.execute('SELECT COUNT(*) FROM team_members WHERE owner_id=?', (uid,)).fetchone()[0]
         rows = db.execute('SELECT u.id,u.username,u.enabled,u.expires_at,t.usage_from FROM team_members t '
                           'JOIN users u ON u.id=t.child_id WHERE t.owner_id=? ORDER BY u.username LIMIT 50 OFFSET ?',
@@ -99,8 +107,9 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
             FROM usage_reports r LEFT JOIN team_members t ON t.child_id=r.user_id AND t.owner_id=?
             WHERE (r.user_id=? OR t.owner_id IS NOT NULL) AND r.user_id IN ({slots}) AND COALESCE(json_extract(r.payload,'$.resumed'),0)=0
               AND json_extract(r.payload,'$.started_at')>=MAX(COALESCE(t.usage_from,0),?)
+              AND (? IS NULL OR json_extract(r.payload,'$.application')=?)
             GROUP BY r.user_id,model,kind,status ORDER BY model,kind,status
-        """, (uid, uid, *accounts, auth.now()-days*86400 if days else 0))
+        """, (uid, uid, *accounts, auth.now()-days*86400 if days else 0, selected, selected))
         grouped = {}
         for r in results:
             key = (r['user_id'], r['model'], r['kind'])
@@ -110,7 +119,8 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
             status = r['status'] if r['status'] in ('completed', 'failed', 'unknown') else 'pending'
             grouped[key][status] += r['n']
     own = accounts.pop(uid)
-    return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': auth.now()}
+    return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': auth.now(),
+            'applications': apps, 'application': selected}
 
 
 @router.post('/admin/api/team/members/{name}/disable')
@@ -124,7 +134,7 @@ def disable(name: str, request: Request):
             raise AuthError(404, 'member_missing', '子账号不存在或归属已变更')
         if child['enabled']:
             db.execute('UPDATE users SET enabled=0 WHERE id=?', (child['id'],))
-            auth.revoke_account_sessions(db, child['id'])
+            auth.revoke_account_sessions(db, child['id'], 'team_disabled')
             audit(db, auth.now(), 'team_disable', child['id'])
             db.execute('INSERT INTO admin_audit(at,administrator,action,target) VALUES(?,?,?,?)',
                        (auth.now(), 'team:'+actor['username'], 'disable_child', target_name(name)))

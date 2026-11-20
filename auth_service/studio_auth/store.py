@@ -64,6 +64,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     revoked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS session_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS user_application_access (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK(scope IN ('studio','batch','both'))
+);
+CREATE TABLE IF NOT EXISTS session_applications (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    application TEXT NOT NULL CHECK(application IN ('studio','batch'))
+);
+CREATE TABLE IF NOT EXISTS session_revocations (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, reason TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS team_members (
     child_id TEXT PRIMARY KEY REFERENCES users(id),
     owner_id TEXT NOT NULL REFERENCES users(id),
@@ -133,6 +144,8 @@ class Store:
             db.executescript(REPORT_SCHEMA)
             from .provider_monitor import SCHEMA as MONITOR_SCHEMA
             db.executescript(MONITOR_SCHEMA)
+            from .task_archive import initialize as initialize_archive
+            initialize_archive(db)
             db.execute("PRAGMA user_version=1")
         from .key_library import migrate
         with self.connect(write=True) as db:
