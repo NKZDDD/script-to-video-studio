@@ -45,7 +45,8 @@ def test_registry_and_offline_capabilities(monkeypatch):
     monkeypatch.setattr(p.session, 'request', lambda *a, **k: pytest.fail('UI must not query'))
     caps = p.capabilities()
     assert caps['supports'] == ['video'] and p.needs_url()
-    assert set(caps['video']['models']) == {r['id'] for r in CATALOG['data']} | {
+    current = json.loads((Path(__file__).parent / 'fixtures/yueqi-reference-catalog-20261120.json').read_bytes())
+    assert set(caps['video']['models']) == {r['id'] for r in CATALOG['data'] + current['data']} | {
         '新满-seedance-933', '不卡脸seedance-2.0', 'wan-3.0', 'wan-3.0-pro', 'h3-2k'}
     assert caps['video']['model_options']['sd2.5新']['max_refs'] == 30
     assert caps['video']['model_options']['MINIMAXH3-2.0采样']['resolutions'] == ['720p', '1080p']

@@ -1,11 +1,12 @@
 """YQ 约起：统一视频协议；完成生成后还必须等待对象存储就绪。
 
-文档 https://yueqi.icu/docs，目录 /v1/models（2026-11-10 核对参考素材描述）。
+文档 https://yueqi.icu/docs，目录 /v1/models（离线快照更新于 2026-11-20）。
 模型 ID 原样传递；已确认的参考素材描述修正优先于不一致的结构化字段。
 已有任务永远只查询原 ID，HTTP 201、临时查询错误、转存中均不能触发重提。
 """
 from __future__ import annotations
 
+import re
 import time
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -155,6 +156,25 @@ MODEL_CAPABILITIES.update({
 })
 RATIOS = ['16:9', '9:16']  # 文档明确展示的比例；模型返回枚举时以枚举为准。
 
+# 当前 Key 的 11 月 20 日目录新增型号。离线仅供旧客户端的 ID 绑定使用。
+MODEL_CAPABILITIES.update({
+    'mi-seedance2.5': dict(modes=['text', 'multi_reference'], min_duration=4, max_duration=30, resolutions=['480p', '720p']),
+    'seedance-2.5-flash': dict(modes=['text', 'single_image'], resolutions=['480p', '720p'], max_images=10, max_audios=5),
+    'seedance2.5-flash-480': dict(modes=['text', 'multi_reference'], resolutions=['480p']),
+    'seedance2.5-flash-720': dict(modes=['text', 'multi_reference'], resolutions=['720p']),
+    '慢车seedance-2.5': dict(modes=['text'], resolutions=['480p', '720p', '1080p']),
+    '新2.5-全天': dict(modes=['text'], resolutions=['480p', '720p']),
+    '涨价BD Seedance2.5': dict(modes=['text'], resolutions=['720p'], max_images=30, max_videos=30, max_audios=30, max_total_refs=30),
+    '涨价sd2.5新': dict(modes=['text', 'single_image'], resolutions=['720p'], max_images=30, max_videos=10, max_audios=10),
+    '满血seedance_2.0': dict(modes=['text', 'multi_reference'], min_duration=1, max_duration=60, resolutions=['480p', '720p', '1080p'], max_images=9, max_videos=0, max_audios=3),
+    '满血seedance_2.5': dict(modes=['text'], min_duration=1, max_duration=60, resolutions=['480p', '720p', '1080p'], max_images=30, max_audios=10),
+    '满血seedance_2.5_flash': dict(modes=['text'], min_duration=1, max_duration=60, resolutions=['480p', '720p']),
+    '特惠sd2.5': dict(modes=['text'], resolutions=['480p', '720p', '1080p', '4k']),
+    '特惠seedance-2.0': dict(modes=['text'], resolutions=['480p', '720p']),
+    '超长排队版-2.5-480p': dict(modes=['text', 'multi_reference'], resolutions=['480p']),
+    '超长排队版-2.5-720p': dict(modes=['text', 'multi_reference'], resolutions=['720p']),
+})
+
 # 2026-11-10 用户确认以服务商描述为准。精确匹配模型，不猜别名、不解析任意文案。
 # 未列明的字段保留接口声明；None 表示未声明上限，不代表上游无限制。
 REFERENCE_RULES = {
@@ -185,6 +205,34 @@ REFERENCE_RULES = {
 }
 
 
+def _declared_reference_limits(row):
+    """Recognize explicit YQ asset counts, leaving shorthand and unrelated numbers alone."""
+    display = row.get('display_capabilities')
+    fields = [row.get('description'), *(display if isinstance(display, list) else [])]
+    text = '\n'.join(value for value in fields if isinstance(value, str))
+    # A minimum is not a maximum, e.g. “至少需要 1 张参考图”.
+    text = re.sub(r'(?:(?:至少|最少)\s*(?:需(?:要)?|要)?|不少于)\s*\d+\s*[张个条段]\s*(?:参考)?(?:图片?|视频|音频)', '', text)
+    text = re.sub(r'(?:输出|生成|返回|产出)\s*\d+\s*[张个条段]?\s*(?:图片?|视频|音频)', '', text)
+    limits = {}
+    total = re.search(r'(?<![\d.])(\d{1,3})\s*参\s*支持图文音视频', text)
+    if total:
+        limits = dict.fromkeys(('max_refs', 'max_video_refs', 'max_audio_refs', 'max_total_refs'), int(total[1]))
+    for key, media, units in (('max_refs', '图片?', '张个'), ('max_video_refs', '视频', '条段个'),
+                              ('max_audio_refs', '音频', '条段个')):
+        # “9图3音频”, “图片·10” and “参考图片最多 9 张” occur in different catalogs.
+        count = r'(?<![\d.])(\d{1,3})(?![\d.])'
+        end_count = r'(?=[ \t]*(?:$|[\n,，。;；、·/+＋|）)]|(?:参考)?(?:图片?|视频|音频)))'
+        patterns = (rf'{count}[ \t]*[{units}]?[ \t]*(?:参考)?{media}',
+                    rf'{media}\s*(?:·|上限(?:为)?|最多(?:支持)?|不超过)\s*{count}[ \t]*[{units}]?{end_count}',
+                    rf'{media}\s*(?:最多|上限(?:为)?|不超过|[:：])?\s*{count}[ \t]*[{units}]')
+        values = {int(n) for pattern in patterns for n in re.findall(pattern, text)}
+        if re.search(rf'不支持(?:参考)?{media}|{media}参考(?:被|已)?关闭', text):
+            values.add(0)
+        if len(values) == 1:
+            limits[key] = values.pop()
+    return limits
+
+
 def model_options(spec, model=''):
     modes = spec.get('modes') or []
     images = any(m in modes for m in ('single_image', 'multi_reference'))
@@ -201,12 +249,16 @@ def model_options(spec, model=''):
                 max_audio_refs=spec.get('max_audios', 0 if modes and not multi else None),
                 supports_audio_refs=multi and spec.get('max_audios') != 0,
                 reference_video_urls_supported=multi, ref_mode='url')
-    rules = REFERENCE_RULES.get(model)
-    if rules:
-        options.update({k: list(v) if isinstance(v, list) else v for k, v in rules.items()})
-        options['refs_unlimited'] = options['max_refs'] is None
-        options['supports_audio_refs'] = bool(options['max_audio_refs'])
-        options['reference_video_urls_supported'] = bool(options['max_video_refs'])
+    if 'max_total_refs' in spec:
+        options['max_total_refs'] = spec['max_total_refs']
+    rules = REFERENCE_RULES.get(model, {})
+    options.update({k: list(v) if isinstance(v, list) else v for k, v in rules.items()})
+    declared = spec.get('declared_refs', {})
+    options.update(declared)
+    options['refs_unlimited'] = options['max_refs'] is None
+    for flag, limit in (('supports_audio_refs', 'max_audio_refs'), ('reference_video_urls_supported', 'max_video_refs')):
+        if options[limit] is not None or limit in rules or limit in declared:
+            options[flag] = bool(options[limit])
     return options
 
 
@@ -286,7 +338,7 @@ class YueqiProvider(Provider):
                 spec = (row.get('request_spec') or {}).get('capabilities')
                 if not isinstance(spec, dict):
                     raise ApiError('YQ 视频模型缺少 request_spec.capabilities，请更新服务商目录', kind=TASK_FATAL)
-                specs[str(row['id'])] = spec
+                specs[str(row['id'])] = dict(spec, declared_refs=_declared_reference_limits(row))
             self._specs = specs
         return self._specs
 
@@ -299,6 +351,8 @@ class YueqiProvider(Provider):
                 schema[target] = opts[source]
             if 'min_refs' in opts:
                 schema['min_reference_images'] = opts['min_refs']
+            if 'max_total_refs' in opts:
+                schema['max_reference_assets'] = opts['max_total_refs']
             rows.append(dict(id=model, type='video', capability_schema=schema))
         return rows
 
