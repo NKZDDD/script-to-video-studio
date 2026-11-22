@@ -119,7 +119,7 @@ def test_unspecified_limits_and_unlisted_models_are_not_invented(monkeypatch):
     p.list_models()
     options = p.capabilities()['video']['model_options']
     assert options['wan3.0-video-nsfw']['max_refs'] is None
-    assert options['w3-c1']['max_refs'] == 0
+    assert options['w3-c1']['max_refs'] is None
     p._specs = {}
     with pytest.raises(ApiError, match='未授权'):
         p.generate_video(VideoTask(model='新满-seedance-933', prompt='test', duration=5), 'unused.mp4')

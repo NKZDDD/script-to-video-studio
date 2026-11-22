@@ -50,7 +50,7 @@ def test_registry_and_offline_capabilities(monkeypatch):
         '新满-seedance-933', '不卡脸seedance-2.0', 'wan-3.0', 'wan-3.0-pro', 'h3-2k'}
     assert caps['video']['model_options']['sd2.5新']['max_refs'] == 30
     assert caps['video']['model_options']['MINIMAXH3-2.0采样']['resolutions'] == ['720p', '1080p']
-    assert caps['video']['model_options']['w3-c1']['max_refs'] == 0
+    assert caps['video']['model_options']['w3-c1']['max_refs'] is None
 
 
 def test_fresh_catalog_classifies_opaque_video_and_limits_per_key(monkeypatch):
@@ -144,7 +144,7 @@ def test_fast_nine_images_are_sent_in_order_and_ten_rejected(provider, monkeypat
 def test_unspecified_modes_are_unknown_not_zero():
     assert Y.model_options({})['max_refs'] is None
     assert Y.model_options({'max_images': 3})['max_refs'] == 3
-    assert Y.model_options({'modes': ['text']})['max_refs'] == 0
+    assert Y.model_options({'modes': ['text']})['max_refs'] is None
 
 
 @pytest.mark.parametrize('kw', [dict(refs=['https://refs.test/a.png'] * 10),
@@ -159,9 +159,9 @@ def test_bad_params_never_submit(provider, monkeypatch, kw):
     assert calls == []
 
 
-def test_text_only_rejects_refs_and_no_model_name_guessing(provider):
-    with pytest.raises(ApiError, match='上限为 0'):
-        provider.build_video_body(task(model='w3-c1', refs=['https://refs.test/a.png']), provider._specs['w3-c1'])
+def test_text_only_refs_are_not_locked_and_no_model_name_guessing(provider):
+    body = provider.build_video_body(task(model='w3-c1', refs=['https://refs.test/a.png']), provider._specs['w3-c1'])
+    assert body['images'] == ['https://refs.test/a.png']
     with pytest.raises(ApiError, match='未授权'):
         provider.generate_video(task(model='wan-model-not-in-this-key'), 'unused.mp4')
 

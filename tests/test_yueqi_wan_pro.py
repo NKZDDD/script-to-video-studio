@@ -39,7 +39,7 @@ def test_current_catalog_has_no_missing_offline_options_for_id_only_clients():
     for model in cap['models']:
         opts = cap['model_options'][model]
         assert opts['max_refs'] is not None or opts['refs_unlimited'], model
-    assert cap['model_options']['h3-2k']['max_refs'] == 0
+    assert cap['model_options']['h3-2k']['max_refs'] is None
 
 
 @pytest.mark.parametrize('model', ['wan-3.0', 'wan-3.0-pro'])

@@ -238,9 +238,9 @@ def _declared_reference_limits(row):
 
 def model_options(spec, model=''):
     modes = spec.get('modes') or []
-    images = any(m in modes for m in ('single_image', 'multi_reference'))
     multi = 'multi_reference' in modes
-    image_limit = spec.get('max_images', 0 if modes and not images else None)
+    # 未声明上限时不锁 0：参考素材是否可用由服务商目录和提交校验决定。
+    image_limit = spec.get('max_images')
     minimum, maximum = spec.get('min_duration'), spec.get('max_duration')
     durations = spec.get('durations') or []
     if not durations and isinstance(minimum, int) and isinstance(maximum, int) and 0 < minimum <= maximum <= 1000:
@@ -248,8 +248,8 @@ def model_options(spec, model=''):
     options = dict(durations=durations, ratios=spec.get('aspect_ratios') or RATIOS,
                 resolutions=spec.get('resolutions') or [],
                 max_refs=image_limit, refs_unlimited=image_limit is None,
-                max_video_refs=spec.get('max_videos', 0 if modes and not multi else None),
-                max_audio_refs=spec.get('max_audios', 0 if modes and not multi else None),
+                max_video_refs=spec.get('max_videos'),
+                max_audio_refs=spec.get('max_audios'),
                 supports_audio_refs=multi and spec.get('max_audios') != 0,
                 reference_video_urls_supported=multi, ref_mode='url')
     if 'max_total_refs' in spec:

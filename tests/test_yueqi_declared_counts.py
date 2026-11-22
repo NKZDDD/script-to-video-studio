@@ -13,9 +13,9 @@ from core.providers.yueqi import YueqiProvider
 CATALOG = json.loads((Path(__file__).parent / 'fixtures/yueqi-reference-catalog-20261120.json').read_bytes())
 LIMITS = [
     ('涨价BD Seedance2.5', (30, 30, 30), 30),
-    ('满血seedance_2.5', (30, 0, 10), None),
+    ('满血seedance_2.5', (30, None, 10), None),
     ('满血seedance_2.0', (9, 0, 3), None),
-    ('seedance-2.5-flash', (10, 0, 5), None),
+    ('seedance-2.5-flash', (10, None, 5), None),
     ('涨价sd2.5新', (30, 10, 10), None),
     ('wan3.0-vedio-deal', (10, 5, 5), None),
     ('特惠sd2.5', (30, 10, 10), None),
@@ -51,6 +51,10 @@ def test_declared_limits_in_catalog_and_generation(monkeypatch, model, limits, t
             return VideoTask('test', model=model, refs=links(count) if field == 'images' else [],
                              extra={'video_refs': links(count) if field == 'video_urls' else [],
                                     'audio_refs': links(count) if field == 'audio_urls' else []})
+        if maximum is None:
+            # 未声明上限：不锁 0，素材原样提交、不截断。
+            assert p.build_video_body(task(2), spec).get(field, []) == links(2)
+            continue
         assert p.build_video_body(task(maximum), spec).get(field, []) == links(maximum)
         with pytest.raises(ApiError, match=field):
             p.build_video_body(task(maximum + 1), spec)
@@ -88,7 +92,7 @@ def test_future_id_and_updated_counts_are_read_from_the_key(monkeypatch):
 
 
 @pytest.mark.parametrize('modes,description,expected', [
-    (['text'], '933，编号 13010109，视频时长 301010 秒，720p，输出 4 张图', 0),
+    (['text'], '933，编号 13010109，视频时长 301010 秒，720p，输出 4 张图', None),
     (['text', 'multi_reference'], '4-30秒，最多 30 秒，至少需要 1 张参考图', None),
 ])
 def test_unlabelled_numbers_and_durations_do_not_create_reference_limits(monkeypatch, modes, description, expected):
