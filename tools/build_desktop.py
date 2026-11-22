@@ -113,7 +113,7 @@ out = COLLECT(gui, cli, a.binaries, a.datas, name='Respect-Studio')
                "url": "https://login.respect.chat/downloads/" + output.name,
                "sha256": checksum, "bytes": output.stat().st_size,
                "build_sha256": build_hash, "mandatory": False,
-               "notes": "优化查看生产计划和开始生产：仅检查选中任务及其依赖，同次操作复用提示词与参考文件读取，减少共享盘重复访问；启动准备和任务快照写入不再长时间占用全局锁。保留生产前真实文件检查、材料变更检查和重复启动保护，增加启动入口分阶段耗时上报。保留配置、项目、Key 和已有产物。推荐更新，可跳过；无需更换服务商适配包或升级服务端。"}
+               "notes": "YQ（悦启）视频模型参考素材上限放开：目录未声明上限时不再锁 0 张参考图/视频/音频，目录明确声明的上限保持不变。新增首尾双 C 交接：c_then_a_b 模式下视频 handoff_refs 支持 OUT_C（定结尾空间），每段最多 1 个 IN_C + 1 个 OUT_C。保留配置、项目、Key 和已有产物。推荐更新，可跳过；内置服务商适配包 2026.11.21.1，无需升级服务端。"}
     (build / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding="utf-8")
     output.with_suffix(".exe.sha256").write_text(checksum + "  " + output.name + "\n", encoding="ascii")
     print(json.dumps(release, ensure_ascii=False))
