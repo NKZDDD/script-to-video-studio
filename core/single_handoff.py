@@ -18,7 +18,7 @@ RULES = """<!-- studio-single-handoff-v1 -->
 - C/A/B 均为独立单幅图，不填 region/board/parent。一处 boundary 具有 A、B 各一张且 c_key 相同。可先仅发布 C；包含 A/B 时须同时登记配对任务。C 可供多个有依据的边界复用。
 - 同一交接边界的 A/B/C 表达同一时刻现场的不同取景；一段视频引用的入站 B/C 与出站 A 可以属于不同边界，不能把三个 role 一概解释成不同的时刻。
 - A/B 分别直接引用唯一同版 C，可以追加必要身份/道具资产；不直接或间接引用 A/B、旧整板/区域或另一张竞争 C。C 不能依赖下游 A/B 或旧整板/区域。先联合确定 A/B 提示词，执行时 C 完成后 A/B 可并行，不按 A 的生成结果改 B。
-- 视频 handoff_refs：OUT_A 引 A，IN_B 引 B，IN_C 引 C，不填 board。IN_B/IN_C 同时存在时必须指向同版 C；OUT_A 可以属于另一出站边界。各 role 最多一张，不重复塞入 reference_images。实际上传顺序仍按 image_n 连续编号。
+- 视频 handoff_refs：OUT_A 引 A，IN_B 引 B，IN_C/OUT_C 引 C，不填 board。IN_C 定开场空间，OUT_C 定结尾空间；一段可只有 IN_C，也可 IN_C+OUT_C 首尾双 C，两个 role 各自最多一张且引用不同的 C（同一张 C 重复引用会造成上传编号冲突）。IN_B/IN_C 同时存在时必须指向同版 C；OUT_A、OUT_C 可以属于另一出站边界。各 role 最多一张，不重复塞入 reference_images。实际上传顺序仍按 image_n 连续编号。
 - C/A/B 使用项目视频比例，像素按所选模型支持范围设置，不沿用旧双联/三联容器尺寸。各镜真实机位、人物状态、物体承托和同刻关系由已审材料定义；程序校验依赖和来源，不冒充图像或三维几何审核。
 - 材料阶段允许图片尚未生成。执行 A/B 时保留真实 C 文件摘要和版本来源；同 key 的 C 被替换时应换版并重新发布相关依赖，不能静默混用。
 """
@@ -90,8 +90,9 @@ def audit(nodes, ratio=""):
                 fail(n, "SINGLE_VIDEO_ROLE", "单图交接须通过 handoff_refs 引用一次，不放入普通 reference_images")
         for h in hs:
             dep = by_key.get(h["key"], {})
-            if is_single(dep) and (h.get("role") != {"A": "OUT_A", "B": "IN_B", "C": "IN_C"}.get(dep.get("view")) or h.get("board")):
-                fail(n, "SINGLE_VIDEO_ROLE", "单图交接 role 须对应 OUT_A/IN_B/IN_C，不填 board")
+            allowed = {"A": ("OUT_A",), "B": ("IN_B",), "C": ("IN_C", "OUT_C")}.get(dep.get("view"), ())
+            if is_single(dep) and (h.get("role") not in allowed or h.get("board")):
+                fail(n, "SINGLE_VIDEO_ROLE", "单图交接 role 须对应 OUT_A/IN_B/IN_C/OUT_C，不填 board")
         ins = {h.get("role"): by_key.get(h["key"], {}) for h in hs if h.get("role") in ("IN_B", "IN_C")}
         if len(ins) == 2 and any(is_single(d) for d in ins.values()):
             b, c = ins["IN_B"], ins["IN_C"]

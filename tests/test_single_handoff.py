@@ -139,6 +139,35 @@ def test_c_only_and_existing_release_without_optional_array(pj):
     assert accepted['handoff_tasks'] == []
 
 
+def test_in_c_plus_out_c_and_release(pj):
+    data = rows(); c = data[1]
+    tail = copy.deepcopy(c); tail.update(key='TAIL_C_R01', filename='tail-c-r01.png')
+    video = data[-1]
+    video['handoff_refs'].append({'key': tail['key'], 'image_n': 3, 'role': 'OUT_C'})
+    manifest = next(r for r in data if r.get('kind') == 'manifest')
+    manifest['total'] += 1; manifest['image'] += 1
+    assert not [i for i in M.audit(parsed(data + [tail])) if i['level'] == 'error']
+    p = plan(pj, data + [tail])
+    assert not A.view(pj)['publication']['errors']
+    roles = [h['role'] for h in p['video_tasks'][-1]['handoff_refs']]
+    assert 'IN_C' in roles and 'OUT_C' in roles
+
+
+def test_out_c_rejects_wrong_view_and_duplicate():
+    data = rows(); c, a = data[1], data[2]
+    video = data[-1]
+    # OUT_C 只能引独立 C，不能拿 A/B 顶替
+    video['handoff_refs'].append({'key': a['key'], 'image_n': 3, 'role': 'OUT_C'})
+    assert 'SINGLE_VIDEO_ROLE' in {i['code'] for i in M.audit(parsed(data))}
+    # 每段最多一个 OUT_C
+    tail = copy.deepcopy(c); tail.update(key='TAIL_C_R01', filename='tail-c-r01.png')
+    other = copy.deepcopy(c); other.update(key='OTHER_C_R01', filename='other-c-r01.png')
+    video['handoff_refs'][-1:] = [
+        {'key': tail['key'], 'image_n': 3, 'role': 'OUT_C'},
+        {'key': other['key'], 'image_n': 4, 'role': 'OUT_C'}]
+    assert 'HANDOFF_ROLE_DUP' in {i['code'] for i in M.audit(parsed(data + [tail, other]))}
+
+
 def test_scheduler_runs_a_b_independently_after_c(pj, monkeypatch):
     p = plan(pj); A.scan(pj)
     barrier = threading.Barrier(2, timeout=8)

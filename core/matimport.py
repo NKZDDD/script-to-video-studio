@@ -530,21 +530,21 @@ def audit(units: list, limits: Optional[dict] = None) -> list:
                                        f"该引的是它派生的 A/B/C 区域图"})
             roles = [h.get("role") for h in hs if h.get("role")]
             for r in set(roles):
-                if r not in ("IN_B", "IN_C", "OUT_A"):
+                if r not in ("IN_B", "IN_C", "OUT_A", "OUT_C"):
                     out.append({"level": "error", "code": "HANDOFF_BAD_ROLE",
                                 "msg": f"{who} 的 role `{r}` 不认识 —— "
                                        f"只能是 IN_B（定首镜）/ IN_C（定开场空间）"
-                                       f"/ OUT_A（定结尾）"})
+                                       f"/ OUT_A（定结尾）/ OUT_C（定结尾空间）"})
                 elif roles.count(r) > 1:
                     out.append({"level": "error", "code": "HANDOFF_ROLE_DUP",
                                 "msg": f"{who} 有 {roles.count(r)} 个 `{r}` —— "
-                                       f"三个 role 表示不同引用用途，各自最多一个；同一单图交接边界的 A/B/C 是同一时刻。"
+                                       f"各 role 表示不同引用用途，各自最多一个；同一单图交接边界的 A/B/C 是同一时刻。"
                                        f"给两张的话程序分不出该信哪张，"
                                        f"而它不会挑，会两张都发"})
             if hs and not roles:
                 out.append({"level": "warn", "code": "HANDOFF_NO_ROLE",
                             "msg": f"{who} 的 `handoff_refs` 一个 `role` 都没写 —— "
-                                   f"程序照发，但 IN_B / IN_C / OUT_A 的语义就没了，"
+                                   f"程序照发，但 IN_B / IN_C / OUT_A / OUT_C 的语义就没了，"
                                    f"排错时看不出哪张管首镜、哪张管空间"})
 
     nodes = []
@@ -620,7 +620,7 @@ def audit(units: list, limits: Optional[dict] = None) -> list:
         # 不为凑比例裁掉地标和站位。拿成片画幅去比 C，必然报一条假错配，
         # 而假警报比漏报贵：人会学会忽略这一条。
         in_c = {h["key"] for h in (u.get("handoff") or [])
-                if h.get("role") == "IN_C"}
+                if h.get("role") in ("IN_C", "OUT_C")}
         for aid in (u.get("spine") or []):
             if aid in in_c and not any(x["stem"] == aid and single_handoff.is_single(x) for x in units):
                 continue

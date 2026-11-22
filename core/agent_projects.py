@@ -77,7 +77,7 @@ def file_manifest(folder: Path) -> dict:
 def schema_document() -> dict:
     ref = {"type": "object", "required": ["asset_id", "file_ref", "image_n"],
            "properties": {"asset_id": {"type": "string"}, "file_ref": {"type": "string"},
-                          "role": {"enum": ["IN_B", "IN_C", "OUT_A"]}, "board": {"type": "string"},
+                          "role": {"enum": ["IN_B", "IN_C", "OUT_A", "OUT_C"]}, "board": {"type": "string"},
                           "image_n": {"type": "integer", "minimum": 1}}}
     task = {"type": "object", "required": ["key", "output", "prompt_ref", "params", "reference_images"],
             "properties": {"key": {"type": "string"}, "output": {"type": "string"},

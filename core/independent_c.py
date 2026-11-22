@@ -70,8 +70,8 @@ def audit(nodes):
             continue
         hs = n.get("handoff", [])
         roles = [h.get("role") for h in hs if h.get("role")]
-        if any(roles.count(role) > 1 for role in ("IN_B", "IN_C", "OUT_A")):
-            fail(n, "HANDOFF_ROLE_DUP", "IN_B/IN_C/OUT_A 各自最多一条")
+        if any(roles.count(role) > 1 for role in ("IN_B", "IN_C", "OUT_A", "OUT_C")):
+            fail(n, "HANDOFF_ROLE_DUP", "IN_B/IN_C/OUT_A/OUT_C 各自最多一条")
         named = {h["key"] for h in hs}
         if any(is_independent(by_key.get(k, {})) and k not in named for k in n["refs"]):
             fail(n, "INDEPENDENT_C_ROLE", "视频的独立 C 必须通过 handoff_refs 的 IN_C 引用")
