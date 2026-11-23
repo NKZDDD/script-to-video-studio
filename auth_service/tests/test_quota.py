@@ -48,6 +48,7 @@ def test_exclusive_share_admin_and_parent_permissions(env):
 
 def test_team_quota_table_uses_final_amount_and_group_reset(env):
     c, auth, clock = env
+    clock[0] = (quota.day_number(clock[0])+1)*86400-8*3600-30
     for name in ('parent', 'sibling', 'outside'):
         auth.create_user(name, PASSWORD)
     login(c)
@@ -59,7 +60,9 @@ def test_team_quota_table_uses_final_amount_and_group_reset(env):
     assert adjust(c, 'parent', 50, mode='daily', action='add').is_success
     login(c, 'parent')
     def dashboard():
-        return c.get('/admin/api/team/members?days=7&application=batch').json()
+        response = c.get('/admin/api/team/members?days=7&application=batch')
+        assert response.is_success, response.text
+        return response.json()
     page = dashboard()
     group = page['quota']
     assert group['group_capacity'] == 150 and group['free'] == 115 and group['allocatable'] == 70
