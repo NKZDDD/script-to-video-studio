@@ -39,15 +39,17 @@ function clearTeam() {
 
 function usageCard(account, own, now) {
   const columns = ['completed', 'failed', 'pending', 'unknown'];
-  const labels = ['成功', '失败', '处理中 / 待取回', '待确认'];
+  const labels = ['成功', '明确失败', '处理中 / 待取回', '待确认'];
   const counts = columns.map(key => account.models.reduce((sum, model) => sum + model[key], 0));
+  const executionFailures = account.models.reduce((sum, model) => sum + model.execution_failed, 0);
   const state = !account.enabled ? '已停用' : account.expires_at !== null && account.expires_at <= now ? '已到期' : '正常';
-  const models = account.models.map(m => `<tr><td>${esc(m.model || '未记录模型')}</td><td>${m.kind==='video'?'视频':'图片'}</td>${columns.map(k => `<td>${m[k]}</td>`).join('')}</tr>`).join('');
+  const models = account.models.map(m => `<tr><td>${esc(m.model || '未记录模型')}</td><td>${m.kind==='video'?'视频':'图片'}</td>${columns.map(k => `<td>${m[k]}</td>`).join('')}<td>${m.execution_failed}</td></tr>`).join('');
   const period = account.usage_from ? `<p class="muted">可见用量自 ${esc(date(account.usage_from))} 起。</p>` : '';
   return `<article class="card usage-card"><div class="usage-title"><h3>${esc(account.username)}</h3><span class="badge ${state==='正常'?'':'bad'}">${state}</span>
     ${!own && account.enabled ? `<button class="disable-child" data-disable="${esc(account.username)}">停用子账号</button>` : ''}</div>
     <dl>${labels.map((label,i)=>`<div><dt>${label}</dt><dd>${counts[i]}</dd></div>`).join('')}</dl>
-    ${period}${models ? `<details><summary>按模型查看</summary><div class="model-scroll"><table><thead><tr><th>模型</th><th>类型</th>${labels.map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${models}</tbody></table></div></details>` : '<p class="muted">所选时段暂无生成记录。</p>'}</article>`;
+    ${models ? `<p><strong>执行失败 ${executionFailures} 次</strong>，其中明确失败 ${counts[1]} 次，其余为执行报错后待核对或待取回的记录。</p>` : ''}
+    ${period}${models ? `<details><summary>按模型查看</summary><div class="model-scroll"><table><thead><tr><th>模型</th><th>类型</th>${labels.map(v=>`<th>${v}</th>`).join('')}<th>执行失败</th></tr></thead><tbody>${models}</tbody></table></div></details>` : '<p class="muted">所选时段暂无生成记录。</p>'}</article>`;
 }
 
 async function loadTeam() {

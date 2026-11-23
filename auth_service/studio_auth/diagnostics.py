@@ -15,6 +15,7 @@ from pydantic import Field, field_validator
 from .admin import Body, WEB, current
 from .service import AuthError, digest, request_application
 from .local_timing import Timing
+from . import usage_evidence
 
 router = APIRouter()
 RETENTION = 30 * 86400
@@ -107,11 +108,13 @@ def prune(db, now):
 
 
 def save(db, uid, name, source, event, now):
-    db.execute('INSERT OR IGNORE INTO request_diagnostics '
+    inserted = db.execute('INSERT OR IGNORE INTO request_diagnostics '
                '(user_id,username,source,event_id,at,received_at,kind,outcome,request_id,payload) '
                'VALUES(?,?,?,?,?,?,?,?,?,?)',
                (uid, name, source, event['event_id'], event['at'], now, event['kind'],
                 event['outcome'], event.get('request_id', ''), json.dumps(event, ensure_ascii=False)))
+    if inserted.rowcount and uid and source == 'client':
+        usage_evidence.record(db, uid, event)
 
 
 class Recorder:
@@ -309,9 +312,17 @@ def view(name: str, request: Request, page: int = 1, source: str = '', outcome: 
             args.append(value)
     with auth.store.connect() as db:
         total = db.execute('SELECT COUNT(*) FROM request_diagnostics WHERE '+where, args).fetchone()[0]
-        rows = db.execute('SELECT source,received_at,payload FROM request_diagnostics WHERE '+where+
+        rows = db.execute("""SELECT source,received_at,payload,
+                          CASE WHEN source='client' AND kind='provider'
+                          AND json_extract(d.payload,'$.production.application')='batch'
+                          AND COALESCE(json_extract(d.payload,'$.application'),'') IN ('batch','') THEN
+                            (SELECT u.status FROM reconciled_usage u WHERE u.user_id=d.user_id
+                             AND u.event_id=json_extract(d.payload,'$.production.usage_event_id')
+                             AND COALESCE(json_extract(u.payload,'$.application'),'') IN ('batch',''))
+                          END usage_status FROM request_diagnostics d WHERE """+where+
                           ' ORDER BY id DESC LIMIT 50 OFFSET ?', args+[(page-1)*50]).fetchall()
     recorder = request.app.state.diagnostics
-    return {'events': [dict(json.loads(r['payload']), source=r['source'], received_at=r['received_at']) for r in rows],
+    return {'events': [dict(json.loads(r['payload']), source=r['source'], received_at=r['received_at'],
+                            usage_status=r['usage_status']) for r in rows],
             'total': total, 'page': page, 'retention_days': 30, 'max_rows': MAX_ROWS,
             'server_dropped_since_start': recorder.dropped, 'server_recording_error': recorder.failed}

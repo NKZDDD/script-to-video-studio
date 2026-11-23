@@ -182,19 +182,21 @@ def usage(name: str, request: Request, page: int = 1, provider: str = '', source
     with auth.store.connect() as db:
         total = db.execute('SELECT COUNT(*) FROM usage_reports WHERE '+where, args).fetchone()[0]
         summary = db.execute("SELECT json_extract(payload,'$.provider') provider,json_extract(payload,'$.model') model,"
-                             "json_extract(payload,'$.source') source,json_extract(payload,'$.status') status,"
+                             "json_extract(payload,'$.source') source,status,SUM(execution_failed) execution_failed,"
                              "json_extract(payload,'$.key_id') key_id,json_extract(payload,'$.key_name') key_name,"
-                             "json_extract(payload,'$.resumed') resumed,COUNT(*) count FROM usage_reports WHERE "+where+
+                             "json_extract(payload,'$.resumed') resumed,COUNT(*) count FROM reconciled_usage WHERE "+where+
                              " GROUP BY provider,model,source,status,resumed,key_id,key_name", args).fetchall()
-        rows = db.execute('SELECT payload,received_at FROM usage_reports WHERE '+where+
+        rows = db.execute('SELECT payload,received_at,reported_status,status,execution_failed FROM reconciled_usage WHERE '+where+
                           ' ORDER BY received_at DESC,event_id LIMIT ? OFFSET ?',
                           args + [10000 if export else 50, 0 if export else (page-1)*50]).fetchall()
     # Legacy reports have no Key identity; do not infer one.
-    events = [dict({'key_id': '', 'key_name': '', 'application': ''}, **json.loads(r['payload']), received_at=r['received_at']) for r in rows]
+    events = [{'key_id': '', 'key_name': '', 'application': '', **json.loads(r['payload']),
+               'received_at': r['received_at'], 'reported_status': r['reported_status'],
+               'status': r['status'], 'execution_failed': bool(r['execution_failed'])} for r in rows]
     if export:
         if total > 10000:
             raise AuthError(422, 'export_too_large', '超过 10000 条，请缩小时间范围后导出')
-        fields = list(Usage.model_fields) + ['application', 'received_at']
+        fields = list(Usage.model_fields) + ['application', 'received_at', 'reported_status', 'execution_failed']
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(fields)

@@ -103,8 +103,8 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
         slots = ','.join('?' for _ in accounts)
         results = db.execute(f"""
             SELECT r.user_id, json_extract(r.payload,'$.model') model,
-                   json_extract(r.payload,'$.kind') kind, json_extract(r.payload,'$.status') status, COUNT(*) n
-            FROM usage_reports r LEFT JOIN team_members t ON t.child_id=r.user_id AND t.owner_id=?
+                   json_extract(r.payload,'$.kind') kind, r.status, COUNT(*) n, SUM(r.execution_failed) execution_failed
+            FROM reconciled_usage r LEFT JOIN team_members t ON t.child_id=r.user_id AND t.owner_id=?
             WHERE (r.user_id=? OR t.owner_id IS NOT NULL) AND r.user_id IN ({slots}) AND COALESCE(json_extract(r.payload,'$.resumed'),0)=0
               AND json_extract(r.payload,'$.started_at')>=MAX(COALESCE(t.usage_from,0),?)
               AND (? IS NULL OR json_extract(r.payload,'$.application')=?)
@@ -114,10 +114,12 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
         for r in results:
             key = (r['user_id'], r['model'], r['kind'])
             if key not in grouped:
-                grouped[key] = dict(model=r['model'], kind=r['kind'], completed=0, failed=0, pending=0, unknown=0)
+                grouped[key] = dict(model=r['model'], kind=r['kind'], completed=0, failed=0, pending=0, unknown=0,
+                                    execution_failed=0)
                 accounts[r['user_id']]['models'].append(grouped[key])
             status = r['status'] if r['status'] in ('completed', 'failed', 'unknown') else 'pending'
             grouped[key][status] += r['n']
+            grouped[key]['execution_failed'] += r['execution_failed']
     own = accounts.pop(uid)
     return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': auth.now(),
             'applications': apps, 'application': selected}

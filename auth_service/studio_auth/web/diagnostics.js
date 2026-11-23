@@ -50,7 +50,8 @@
  function production(e){const p=e.production;if(!p)return '';
    return `<details><summary>任务详情 · ${esc(p.key_name||p.provider)} · ${esc(p.model)}</summary>
    <div>批量版 · 批次 ${esc(p.batch_id)} · 第 ${esc(p.task_index)} 条 · 尝试 ${esc(p.attempt)}</div>
-   <div>阶段：${esc(stages[p.stage]||p.stage)}；结果：${esc(results[p.result_state]||p.result_state)}</div>
+   <div>阶段：${esc(stages[p.stage]||p.stage)} · 当时上报：${esc(results[p.result_state]||p.result_state)}</div>
+   ${e.usage_status ? `<div>当前用量结果：${esc(results[e.usage_status]||e.usage_status)}</div>` : ''}
    <div>参考图 ${esc(p.reference_count)} 张；请求发起时联网方式：${esc({system:'跟随系统代理',direct:'直连',custom:'指定代理',unknown:'未采集'}[p.network_mode]||p.network_mode)}</div>
    <div>请求模型：${esc(p.wire_model||'未采集')}；Key ID：${esc(p.key_id||'—')}</div>
    <div>服务商任务：${esc(p.task_id||'未取得')}；用量编号：${esc(p.usage_event_id||'未进入用量计数')}</div>

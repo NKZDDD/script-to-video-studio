@@ -89,7 +89,7 @@ def test_usage_scope_history_reassignment_and_retries(env):
     d = c.get('/admin/api/team/members').json()
     assert d['self']['models'][0]['unknown']==1
     m = d['members'][0]['models']
-    assert m==[dict(model='test-model',kind='video',completed=1,failed=0,pending=0,unknown=0)]
+    assert m==[dict(model='test-model',kind='video',completed=1,failed=0,pending=0,unknown=0,execution_failed=0)]
     assert 'task_id' not in str(d) and 'key_id' not in str(d)
     clock[0]+=8*86400
     login(c,'parent1')

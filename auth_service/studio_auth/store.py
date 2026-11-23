@@ -148,8 +148,10 @@ class Store:
             initialize_archive(db)
             db.execute("PRAGMA user_version=1")
         from .key_library import migrate
+        from . import usage_evidence
         with self.connect(write=True) as db:
             migrate(db)
+            usage_evidence.initialize(db)
         if os.name == "posix":
             self.path.chmod(0o600)
 
