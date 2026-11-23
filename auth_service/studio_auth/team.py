@@ -1,4 +1,5 @@
 """Account-scoped dashboard and administrator-managed parent/child assignments."""
+from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request
@@ -88,13 +89,37 @@ def principal(request, db, *, csrf=False):
     return user
 
 
+def usage_dates(period, start, end, days, now):
+    """Convert inclusive Beijing calendar dates to a half-open timestamp range."""
+    if period == 'custom':
+        if start is None or end is None or start > end:
+            raise AuthError(422, 'invalid_date_range', '请填写开始和结束日期，结束日期须在开始日期当天或之后')
+    elif start is not None or end is not None:
+        raise AuthError(422, 'invalid_date_range', '请使用自定义日期范围')
+    elif period in ('today', 'last7', 'last30'):
+        count = {'today':1, 'last7':7, 'last30':30}[period]
+        end = date(1970, 1, 1) + timedelta(days=quota.day_number(now))
+        start = end - timedelta(days=count-1)
+    else:
+        # Earlier clients use days for a rolling window and zero for all time.
+        return (now-days*86400 if period is None and days else 0), None, None
+    epoch = date(1970, 1, 1)
+    lower = (start-epoch).days * 86400 - 8*3600
+    upper = ((end-epoch).days+1) * 86400 - 8*3600
+    return lower, upper, {'start':start.isoformat(), 'end':end.isoformat()}
+
+
 @router.get('/admin/api/team/members')
 def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int = Query(0, ge=0, le=366),
-            application: Literal['studio','batch'] | None = None):
+            application: Literal['studio','batch'] | None = None,
+            period: Literal['today','last7','last30','all','custom'] | None = None,
+            start_date: date | None = None, end_date: date | None = None):
     auth = request.app.state.auth
     with auth.store.connect() as db:
         db.execute('BEGIN')
         user = principal(request, db)
+        now = auth.now()
+        lower, upper, date_range = usage_dates(period, start_date, end_date, days, now)
         uid = user['id']
         apps = applications_for(db, uid)
         if application is not None and application not in apps:
@@ -107,7 +132,6 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
         accounts = {r['id']: dict(username=r['username'], enabled=bool(r['enabled']), expires_at=r['expires_at'],
                                   usage_from=r['usage_from'], models=[]) for r in rows}
         accounts[uid] = dict(username=user['username'], enabled=True, expires_at=user['expires_at'], usage_from=0, models=[])
-        now = auth.now()
         balances = quota.group_balances(db, quota.owner_of(db, uid), accounts, now)
         for member_id, account in accounts.items():
             b = balances[member_id]
@@ -125,9 +149,10 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
             FROM reconciled_usage r LEFT JOIN team_members t ON t.child_id=r.user_id AND t.owner_id=?
             WHERE (r.user_id=? OR t.owner_id IS NOT NULL) AND r.user_id IN ({slots}) AND COALESCE(json_extract(r.payload,'$.resumed'),0)=0
               AND json_extract(r.payload,'$.started_at')>=MAX(COALESCE(t.usage_from,0),?)
+              AND (? IS NULL OR json_extract(r.payload,'$.started_at')<?)
               AND (? IS NULL OR json_extract(r.payload,'$.application')=?)
             GROUP BY r.user_id,model,kind,status ORDER BY model,kind,status
-        """, (uid, uid, *accounts, auth.now()-days*86400 if days else 0, selected, selected))
+        """, (uid, uid, *accounts, lower, upper, upper, selected, selected))
         grouped = {}
         for r in results:
             key = (r['user_id'], r['model'], r['kind'])
@@ -140,7 +165,7 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
             grouped[key]['execution_failed'] += r['execution_failed']
     own = accounts.pop(uid)
     return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': now, 'quota': quota_view,
-            'applications': apps, 'application': selected}
+            'applications': apps, 'application': selected, 'date_range': date_range}
 
 
 @router.post('/admin/api/team/members/{name}/disable')

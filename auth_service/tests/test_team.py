@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from test_admin import env, login, post, PASSWORD, ORIGIN
 from test_provisioning import event
 
@@ -102,6 +104,41 @@ def test_usage_scope_history_reassignment_and_retries(env):
     login(c,'parent2')
     x=c.get('/admin/api/team/members').json()['members'][0]['models'][0]
     assert (x['completed'],x['failed'])==(1,1)
+
+
+def test_usage_calendar_range_includes_last_day_and_respects_child_visibility(env):
+    client, auth, clock = env
+    midnight = int(datetime.fromisoformat('2027-01-01T00:00:00+08:00').timestamp())
+    clock[0] = midnight + 12
+    auth.create_user('parent1', PASSWORD)
+    login(client)
+    assert assign(client, 'customer', 'parent1').is_success
+    for name in ('customer', 'parent1'):
+        device = 'calendar-test-device-001'
+        token = auth.login(name, PASSWORD, device, 'test', 'test')['access_token']
+        events = [dict(event(), started_at=midnight+i, updated_at=midnight+i, status='completed')
+                  for i in (-1, 0, 12, 86399, 86400)]
+        assert client.post('/api/v1/auth/usage', headers={'Authorization':'Bearer '+token},
+                           json={'device_id':device, 'events':events}).is_success
+    login(client, 'parent1')
+    def fetch(**params):
+        return client.get('/admin/api/team/members', params=params)
+    def counts(result):
+        return tuple(sum(m['completed'] for m in a['models']) for a in (result['self'], result['members'][0]))
+    today = fetch(period='today').json()
+    assert today['date_range'] == {'start':'2027-01-01', 'end':'2027-01-01'}
+    assert counts(today) == (3, 2)
+    for period, start in [('last7','2026-12-26'), ('last30','2026-12-03')]:
+        result = fetch(period=period).json()
+        assert result['date_range'] == {'start':start, 'end':'2027-01-01'}
+        assert counts(result) == (4, 2)
+    span = fetch(period='custom', start_date='2027-01-01', end_date='2027-01-02').json()
+    assert counts(span) == (4, 3) and span['quota'] == today['quota']
+    assert counts(fetch(period='all').json()) == counts(fetch().json()) == (5, 3)
+    for dates in ({'start_date':'2027-01-01'}, {'end_date':'2027-01-01'},
+                  {'start_date':'2027-01-02','end_date':'2027-01-01'},
+                  {'start_date':'2027-02-30','end_date':'2027-03-01'}):
+        assert fetch(period='custom', **dates).status_code == 422
 
 
 def test_password_reset_and_expiry_apply_to_portal(env):

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Respect · 账号中心</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/admin/style.css?v=1.13.2"><link rel="stylesheet" href="/admin/releases.css?v=1.10.3"><link rel="stylesheet" href="/admin/storage.css?v=1.7.0"><link rel="stylesheet" href="/admin/provider-monitor.css?v=1.11.2"><link rel="stylesheet" href="/admin/team.css?v=1.17.1"><script src="/admin/team.js?v=1.17.1" defer></script><script src="/admin/app.js?v=1.17.0" defer></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Respect · 账号中心</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/admin/style.css?v=1.13.2"><link rel="stylesheet" href="/admin/releases.css?v=1.10.3"><link rel="stylesheet" href="/admin/storage.css?v=1.7.0"><link rel="stylesheet" href="/admin/provider-monitor.css?v=1.11.2"><link rel="stylesheet" href="/admin/team.css?v=1.17.2"><script src="/admin/team.js?v=1.17.2" defer></script><script src="/admin/app.js?v=1.17.0" defer></script></head>
 <body>
 <header><div class="brand"><span class="mark">R</span><div><strong>Respect</strong><small>账号中心</small></div></div><div id="identity" hidden><button id="open-tasks" hidden>任务中心</button><span id="admin-name"></span><button id="logout" class="quiet">退出登录</button></div></header>
 <main>
@@ -13,7 +13,11 @@
 <p class="muted foot">时间按当前电脑时区显示。停用账号或撤销登录后，客户端将在下次校验时拒绝新操作；已启动批次继续执行。</p>
 </section>
 <section id="team-workspace" hidden>
-<div class="heading team-heading"><h1>账号用量</h1><div class="team-filters"><label>统计时间 <select id="team-days"><option value="0">全部时间</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select></label><button type="button" id="team-refresh">刷新</button></div></div>
+<div class="heading team-heading"><h1>账号用量</h1>
+<form id="team-filter" class="team-filters" aria-label="筛选账号用量">
+<label>统计时间<select id="team-days"><option value="today">今天</option><option value="last7">最近 7 天</option><option value="last30">最近 30 天</option><option value="all">全部时间</option><option value="custom">自定义</option></select></label>
+<label>开始日期<input id="team-start" type="date"></label><label>结束日期<input id="team-end" type="date"></label>
+<button type="submit" id="team-refresh">查询 / 刷新</button></form></div>
 <nav id="team-apps" class="app-tabs" aria-label="我的应用"></nav><p id="team-scope" class="muted"></p>
 <section id="team-quota" class="card team-quota" aria-label="生成次数额度" hidden></section>
 <div id="team-results"></div>

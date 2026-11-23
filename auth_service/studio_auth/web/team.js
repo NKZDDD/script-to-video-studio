@@ -3,6 +3,7 @@
 let teamPage = 1, teamRequest = 0, editingOwner = null;
 
 let teamApplication = '';
+let teamPeriod = {period:'today'};
 function renderTeamApplications(apps, selected='') {
   teamApplication = apps.includes(selected) ? selected : apps.length===1 ? apps[0] : '';
   const options = apps.length===2 ? ['', ...apps] : apps;
@@ -31,7 +32,10 @@ function clearTeam() {
   document.querySelector('#open-tasks').hidden=true;
   teamRequest++;
   teamPage = 1;
-  document.querySelector('#team-days').value = '0';
+  teamPeriod = {period:'today'};
+  document.querySelector('#team-filter').reset();
+  document.querySelector('#team-start').required = document.querySelector('#team-end').required = false;
+  document.querySelector('#team-end').setCustomValidity('');
   document.querySelector('#team-results').replaceChildren();
   document.querySelector('#team-quota').replaceChildren();
   document.querySelector('#team-quota').hidden = true;
@@ -136,7 +140,8 @@ teamQuotaPanel.addEventListener('submit', async event => {
 
 async function loadTeam() {
   const ticket = ++teamRequest;
-  const params = new URLSearchParams({page:String(teamPage),days:$('#team-days').value});
+  const {period} = teamPeriod;
+  const params = new URLSearchParams({page:String(teamPage), ...teamPeriod});
   if(teamApplication)params.set('application',teamApplication);
   let data;
   try{data=await api('team/members?'+params);}
@@ -147,6 +152,13 @@ async function loadTeam() {
   }
   if (ticket !== teamRequest || !accountCsrf) return;
   renderTeamApplications(data.applications,data.application);
+  const range = data.date_range;
+  if (period !== 'custom' && $('#team-days').value === period) {
+    $('#team-start').value = range?.start ?? '';
+    $('#team-end').value = range?.end ?? '';
+  }
+  const rangeLabel = range ? (range.start === range.end ? range.start : range.start + ' 至 ' + range.end) + '（北京时间）' : '全部时间';
+  $('#team-scope').textContent = '统计范围：' + rangeLabel + '。' + $('#team-scope').textContent;
   const pages = Math.max(1, Math.ceil(data.total / 50));
   if (teamPage > pages) { teamPage = pages; return loadTeam(); }
   renderTeamQuota(data);
@@ -158,8 +170,32 @@ async function loadTeam() {
   $('#team-next').disabled = teamPage >= pages;
 }
 
-document.querySelector('#team-days').onchange = () => { teamPage = 1; safe(loadTeam); };
-document.querySelector('#team-refresh').onclick = () => safe(loadTeam);
+const teamFilter = document.querySelector('#team-filter');
+function customTeamDates() {
+  $('#team-days').value = 'custom';
+  $('#team-start').required = $('#team-end').required = true;
+  $('#team-end').setCustomValidity('');
+}
+for (const input of teamFilter.querySelectorAll('input[type=date]')) input.oninput = customTeamDates;
+function queryTeamDates() {
+  const period = $('#team-days').value, start = $('#team-start'), end = $('#team-end');
+  end.setCustomValidity(period === 'custom' && start.value > end.value ? '结束日期不能早于开始日期' : '');
+  if (!teamFilter.reportValidity()) return;
+  teamPeriod = period === 'custom' ? {period, start_date:start.value, end_date:end.value} : {period};
+  teamPage = 1;
+  safe(loadTeam);
+}
+document.querySelector('#team-days').onchange = () => {
+  $('#team-end').setCustomValidity('');
+  if ($('#team-days').value === 'custom') {
+    customTeamDates();
+    $('#team-start').focus();
+    return;
+  }
+  $('#team-start').required = $('#team-end').required = false;
+  queryTeamDates();
+};
+teamFilter.onsubmit = event => { event.preventDefault(); queryTeamDates(); };
 document.querySelector('#team-prev').onclick = () => { teamPage--; safe(loadTeam); };
 document.querySelector('#team-next').onclick = () => { teamPage++; safe(loadTeam); };
 document.querySelector('#team-results').onclick = event => {
