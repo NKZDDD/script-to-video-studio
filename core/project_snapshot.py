@@ -277,12 +277,15 @@ def request(app, pj, cfg, *, force=False, refresh=False):
         return result
 
 
-def invalidate(root, *, output_only=False):
+def invalidate(root, *, output_only=False, production=None):
     if not root:
         return
     with _lock:
         for (path, _), entry in _entries.items():
             if path == os.path.normcase(os.path.abspath(root)):
+                if production and entry.data is not None:
+                    # Readers can still be copying the previous view outside this lock.
+                    entry.data = dict(entry.data, production={**entry.data['production'], **production})
                 if not output_only:
                     entry.generation += 1
                 entry.rerun = True

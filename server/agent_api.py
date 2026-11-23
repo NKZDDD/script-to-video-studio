@@ -225,6 +225,17 @@ def get(app, path, q):
 
 def post(app, path, body):
     from core import project_snapshot
+    if path == "/api/agent/production-settings":
+        cfg = app.load_config()
+        pj = project(body.get("root"), cfg)
+        caps = app.caps_of(cfg)
+        changes = R.validate_settings(body.get("settings") or {}, caps)
+        with LOCK:
+            saved = R.settings(pj, caps, cfg)
+            saved.update(changes)
+            write_json(pj.p("07_检查与记录", "production-settings.json"), saved)
+            project_snapshot.invalidate(pj.root, production=changes)
+        return {"ok": True, "settings": changes}
     try:
         result = _post(app, path, body)
         project_snapshot.confirm_change(body.get('root'), path, result)
@@ -416,12 +427,6 @@ def _post(app, path, body):
             if chosen.get(t['key'], True):
                 add(t["key"])
         return {'ok': True, 'selections': A.select(pj, changes)}
-    if path == "/api/agent/production-settings":
-        value = R.validate_settings(body.get("settings") or {}, caps)
-        saved = R.settings(pj, caps, cfg)
-        saved.update(value)
-        write_json(pj.p("07_检查与记录", "production-settings.json"), saved)
-        return {"ok": True}
     if path in ("/api/agent/preview", "/api/agent/start"):
         if pj.meta().get("archived"):
             raise ValueError("请先恢复归档项目")

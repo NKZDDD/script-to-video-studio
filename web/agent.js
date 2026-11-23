@@ -84,12 +84,23 @@ function durationsOf(pid,model) {
 function safe(fn) {return (...a)=>Promise.resolve().then(()=>fn(...a)).catch(e=>notice(e.message,true));}
 async function reloadBoot() {S.boot=await api('bootstrap');S.provider ||= S.boot.capabilities[0]?.id||'';picker();}
 function picker() {$('#project-picker').innerHTML=option('','选择项目',S.root)+S.boot.projects.map(p=>option(p.root,p.title,S.root)).join('');}
+const projectReads=new Set(),productionEdits=new Map();
 async function loadProject(root=S.root,paint=true,background=false,refresh=false) {
- if(!root)return; const seq=background?S.request:++S.request;const data=await get('project',{root,incremental:'1',...(refresh?{refresh:'1'}:{})});
+ if(!root)return;
+ const seq=background?S.request:++S.request;
+ const read={root,confirmed:{}};projectReads.add(read);
+ let data;
+ try {
+  data=await get('project',{root,incremental:'1',...(refresh?{refresh:'1'}:{})});
+ } finally {projectReads.delete(read);}
  if(seq!==S.request || root!==S.root)return;
  if(background&&($('#dialog').open||document.activeElement?.matches('input,select,textarea')||!['production','handoff','outputs'].includes(S.page)))return;
  const previous=S.data;
  if(data.refresh?.ready===false){S.data={root,tasks:[],refresh:data.refresh};if(paint)render();return previous;}
+ if(data.production){
+  Object.assign(data.production,read.confirmed);
+  for(const [kind,edit] of productionEdits.get(root)||[])data.production[kind]=edit.latest;
+ }
  const pending=selectionStates.get(root);
  if(pending)applySelection(data,selectionValues(pending));
  S.data=data;
@@ -397,6 +408,36 @@ function renderServices() {
  for(const k of ['board','region'])if(!S.data.tasks.some(t=>t.kind===k))delete cats[k];
  updateHTML($('#production-services'),Object.entries(cats).map(([k,n])=>serviceRow(k,n)+`<div class="rv-actions">${btn('首选＋备用排序','provider-chain',`data-kind="${k}"`)}<small>${esc((S.data.production[k]?.fallbacks||[]).map((r,i)=>`备用 ${i+1}：${providerName(r.provider)} / ${r.model}`).join(' → ')||'尚未配置备用')}</small></div>`).join(''));
 }
+function saveProductionSetting(kind,setting) {
+ const root=S.root;
+ if(!productionEdits.has(root))productionEdits.set(root,new Map());
+ const rows=productionEdits.get(root),edit=rows.get(kind)||{confirmed:S.data.production[kind]};
+ rows.set(kind,edit);
+ edit.latest=setting;
+ S.data.production[kind]=setting;
+ invalidatePlan();
+ renderServices();
+ // Serialize writes to this row; a later choice stays visible while an earlier one saves.
+ const save=(edit.pending||Promise.resolve()).catch(()=>{}).then(async()=>{
+  const result=await api('production-settings',{root,settings:{[kind]:setting}});
+  edit.confirmed=result.settings[kind];
+ }).finally(()=>{
+  if(edit.pending!==save)return;
+  rows.delete(kind);
+  if(!rows.size)productionEdits.delete(root);
+  // These reads could still return the snapshot from before this save.
+  for(const read of projectReads)if(read.root===root)read.confirmed[kind]=edit.confirmed;
+  if(S.root===root&&S.data?.root===root&&S.data.production){
+   S.data.production[kind]=edit.confirmed;
+   if(S.page==='production'&&$('#production-services'))renderServices();
+  }
+ });
+ edit.pending=save;
+ return save;
+}
+async function waitProductionSettings(root) {
+ while(productionEdits.has(root))await Promise.all([...productionEdits.get(root).values()].map(edit=>edit.pending));
+}
 function renderPublication() {
  $('#production-version').textContent='材料版本 '+(S.data.publication.revision||'等待 Agent 发布');
  updateHTML($('#publication-errors'),S.data.publication.errors.map(e=>`<p class="rv-notice is-error">新发布 ${esc(e.revision)} 未接收：${esc(e.message)}。当前已接收版本保持不变。</p>`).join(''));
@@ -580,7 +621,7 @@ async function dropSubmittedBatch() {
  notice(`已放弃 ${d.count} 个任务${d.skipped.length?`，跳过 ${d.skipped.length} 个已完成或记录已清除的任务`:''}。请核对参数并重新查看生产计划，再开始生产。`);
 }
 async function preview() {
- const root=S.root;await selectionQueue;
+ const root=S.root;await Promise.all([selectionQueue,waitProductionSettings(root)]);
  if(root!==S.root)return;
  const request=++S.planRequest;
  const data=await api('preview',{root});if(root!==S.root||S.page!=='production'||request!==S.planRequest)return;S.plan=data;
@@ -784,7 +825,12 @@ const actions={
  'route-up':e=>{const i=+e.dataset.index,a=S.chain.rows;[a[i-1],a[i]]=[a[i],a[i-1]];renderChain();},
  'route-down':e=>{const i=+e.dataset.index,a=S.chain.rows;[a[i+1],a[i]]=[a[i],a[i+1]];renderChain();},
  'route-remove':e=>{S.chain.rows.splice(+e.dataset.index,1);renderChain();},
- 'route-save':async()=>{const c=S.chain,setting={...c.rows[0],fallbacks:c.rows.slice(1)};await post('production-settings',{settings:{[c.kind]:setting}});invalidatePlan();await loadProject();closeDialog();notice('首选和备用顺序已保存；正在运行的批次及原任务 ID 不受影响。');},
+ 'route-save':async button=>{
+  const {kind,rows}=S.chain,root=S.root;
+  await saveProductionSetting(kind,structuredClone({...rows[0],fallbacks:rows.slice(1)}));
+  if(S.root!==root||!button.isConnected||!$('#dialog').open)return;
+  closeDialog();notice('首选和备用顺序已保存；正在运行的批次及原任务 ID 不受影响。');
+ },
  'save-projects-path':async()=>{const f=$('#projects-path-form');if(!f.reportValidity())return;await api('paths/projects',Object.fromEntries(new FormData(f)));await reloadBoot();settings();notice('默认生产目录已保存，新建项目自动使用；已有项目仍在原位置。');},
  'save-limits':async()=>{const f=$('#limits-form');if(!f.reportValidity())return;const d=Object.fromEntries(new FormData(f)),per={};Object.entries(d).filter(([k])=>k.startsWith('provider.')).forEach(([k,v])=>per[k.slice(9)]=+v);await api('settings',{limits:{global:+d.global,per_provider:per},defaults:{max_retry:+d.max_retry}});await reloadBoot();notice('已保存共享并发上限和失败自动重试次数，下次开始的批次生效。');await refreshRuntime();},
  'save-llm':async()=>{const f=$('#llm-form');if(!f.reportValidity())return;const d=Object.fromEntries(new FormData(f)),body={defaults:{soften_rounds:+d.soften_rounds}};if(!S.boot.llm?.managed)body.llm={base_url:d.base_url,model:d.model,api_key:d.api_key};await api('settings',body);await reloadBoot();settings();notice(S.boot.llm?.ready?'已保存。被审核拒绝时会用这个 LLM 改写提示词后重发。':'已保存，但 LLM 的地址或密钥还不齐，被拒时不会改写。',!S.boot.llm?.ready);},
@@ -843,12 +889,12 @@ const actions={
   if(!keys.length)throw Error('请勾选当前筛选中的已完成任务；正在生成的任务不能重抽');
   if(!confirm(`将重抽当前筛选中勾选的 ${keys.length} 项，可能重新计费：\n${keys.slice(0,10).join('\n')}${keys.length>10?'\n…另 '+(keys.length-10)+' 项':''}\n\n原产物先备份，使用当前提示词、参考图和生产设置。筛选隐藏项和未选的下游任务不会重做。不合格标记保留，请查看新产物后手动取消。继续吗？`))return;
   rerollPending.add(root);
-  try{await selectionQueue;if(S.root!==root)return;
+  try{await Promise.all([selectionQueue,waitProductionSettings(root)]);if(S.root!==root)return;
    const d=await api('reroll',{root,keys});invalidatePlan();if(S.root===root)await loadProject();
    notice(`已备份 ${d.items.length} 项原产物并启动重抽，进度看生产批次的「任务明细」。`);
   }finally{rerollPending.delete(root);if(S.root===root&&S.page==='production')renderTree();}
  },
- 'reroll':async e=>{const t=S.data.tasks.find(t=>t.key===e.dataset.key);if(!t)throw Error('任务不存在，请刷新');const video=t.kind==='video';if(!confirm(`将备份当前${video?'视频':'图片'}，使用当前提示词、参考图和生产设置重新生成，可能重新计费。${video?'':'原图保存在原目录的 _抽卡备份/；已生成的下游图片和视频保留，不会自动重做。'}继续吗？`))return;const root=S.root;const d=await api('reroll',{root,key:t.key});invalidatePlan();if(S.root===root)await loadProject();notice(`已把原产物移到 ${d.backup}，已开始重新生成，进度看生产批次的「任务明细」。`);},
+ 'reroll':async e=>{const t=S.data.tasks.find(t=>t.key===e.dataset.key);if(!t)throw Error('任务不存在，请刷新');const video=t.kind==='video';if(!confirm(`将备份当前${video?'视频':'图片'}，使用当前提示词、参考图和生产设置重新生成，可能重新计费。${video?'':'原图保存在原目录的 _抽卡备份/；已生成的下游图片和视频保留，不会自动重做。'}继续吗？`))return;const root=S.root;await waitProductionSettings(root);if(S.root!==root)return;const d=await api('reroll',{root,key:t.key});invalidatePlan();if(S.root===root)await loadProject();notice(`已把原产物移到 ${d.backup}，已开始重新生成，进度看生产批次的「任务明细」。`);},
  'import':()=>dialog('旧材料导入',`<p>仅影响当前旧项目，Agent 项目使用自动发布。</p><textarea id="import-text" rows="14" placeholder="粘贴完整材料"></textarea>${btn('导入旧材料','import-run','',true)}`),
  'import-run':async()=>{const d=await post('import',{text:$('#import-text').value});if(d.ok===false)throw Error(d.msg||JSON.stringify(d.issues));closeDialog();await loadProject();notice('已导入旧材料。');}
 };
@@ -892,14 +938,12 @@ document.addEventListener('change',safe(async e=>{const el=e.target;
  if(['provider','model'].includes(k)){for(const key of ['image_resolution','series','size','ratio','duration','resolution'])r[key]='';renderChain();}
  return;
  }
- if(el.dataset.setting||el.dataset.override){const currentRoot=S.root;invalidatePlan();const row=el.closest('[data-kind]'),kind=row.dataset.kind,setting={...S.data.production[kind],override:{...S.data.production[kind].override}};if(el.dataset.override)setting.override[el.dataset.override]=el.dataset.override==='duration'?(el.value?+el.value:''):el.value;else setting[el.dataset.setting]=el.dataset.setting==='concurrency'?+el.value:el.value;
+ if(el.dataset.setting||el.dataset.override){const row=el.closest('[data-kind]'),kind=row.dataset.kind,setting={...S.data.production[kind],override:{...S.data.production[kind].override}};if(el.dataset.override)setting.override[el.dataset.override]=el.dataset.override==='duration'?(el.value?+el.value:''):el.value;else setting[el.dataset.setting]=el.dataset.setting==='concurrency'?+el.value:el.value;
  if(['duration','provider','model'].includes(el.dataset.setting))delete setting.override.duration;
  if(el.dataset.setting==='provider'){const cap=S.boot.capabilities.find(c=>c.id===el.value),media=kind==='video'?'video':'image';setting.model=cap?.[media]?.default_model||'';setting.image_resolution='';setting.series='';setting.size='';}
  if(el.dataset.setting==='model'){setting.image_resolution='';setting.series='';setting.size='';}
  if(['provider','model'].includes(el.dataset.setting)){setting[kind==='video'?'ratio':'size']='';if(kind==='video'){setting.duration='';setting.resolution='';}}
- const controls=[...row.querySelectorAll('input,select')];controls.forEach(control=>control.disabled=true);
- try{await post('production-settings',{settings:{[kind]:setting}});if(currentRoot!==S.root||S.page!=='production')return;S.data.production[kind]=setting;invalidatePlan();if(['provider','model'].includes(el.dataset.setting))renderServices();}
- finally{controls.forEach(control=>control.disabled=false);}return;}
+ await saveProductionSetting(kind,setting);return;}
  if(el.id==='source-file'&&el.files[0]){const d=await api('parse',{filename:el.files[0].name,content_b64:await readFile(el.files[0])});$('[name=source]').value=d.text;return;}
  if(el.id==='audio-file'&&el.files.length){const root=S.root,key=el.dataset.key,files=[...el.files];el.value='';el.disabled=true;try{for(const f of files){if(f.size>25*1024*1024)throw Error(`${f.name} 超过 25MB`);await api('audio/upload',{root,key,filename:f.name,content_b64:await readFile(f)});}notice('参考音频已添加，按列表顺序提交。');}finally{el.disabled=false;if(S.root===root){invalidatePlan();await loadProject();}}return;}
  if(el.id==='manual-file'&&el.files[0]){await post('manual',{kind:el.dataset.kind,key:el.dataset.key,content_b64:await readFile(el.files[0])});await loadProject();notice('参考图已保存。');return;}

@@ -76,6 +76,43 @@ def test_manual_refresh_schedules_incremental_scan_without_rechecking_unchanged_
     assert entry.checked_at > before
 
 
+def test_saved_model_is_visible_while_an_older_scan_is_finishing(env, monkeypatch):
+    pj, app, cfg = env
+    first = wait_view(app, pj, cfg)
+    entry = next(iter(P._entries.values()))
+    build = entry.build
+    scanned, release = threading.Event(), threading.Event()
+
+    def delayed(*args):
+        data = build(*args)
+        scanned.set()
+        assert release.wait(5)
+        return data
+
+    monkeypatch.setattr(entry, 'build', delayed)
+    P.request(app, pj, cfg, refresh=True)
+    try:
+        assert scanned.wait(3)
+        row = dict(first['production']['video'], model='new-video')
+        confirmed = agent_api.post(app, '/api/agent/production-settings',
+                                   {'root': pj.root, 'settings': {'video': row}})['settings']['video']
+        view = P.request(app, pj, cfg)
+        assert view['production']['video'] == confirmed
+        assert view['production']['asset'] == first['production']['asset']
+        assert first['production']['video']['model'] == 'test-video'
+    finally:
+        release.set()
+    deadline = time.monotonic() + 3
+    while entry.running and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert not entry.running and entry.data['production']['video'] == confirmed
+    saved = R.settings(pj, CAPS, cfg)
+    assert saved['video'] == confirmed
+    saved['video']['model'] = 'shared-drive-edit'
+    write_json(pj.p('07_检查与记录', 'production-settings.json'), saved)
+    assert wait_view(app, pj, cfg)['production']['video']['model'] == 'shared-drive-edit'
+
+
 def test_manual_refresh_retries_failed_validation_even_when_metadata_is_unchanged(env, monkeypatch):
     pj, app, cfg = env
     real = R._checked.__wrapped__
