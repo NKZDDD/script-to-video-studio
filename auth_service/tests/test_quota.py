@@ -46,6 +46,41 @@ def test_exclusive_share_admin_and_parent_permissions(env):
     assert adjust(c, 'customer', 12).status_code == 404
 
 
+def test_team_quota_table_uses_final_amount_and_group_reset(env):
+    c, auth, clock = env
+    for name in ('parent', 'sibling', 'outside'):
+        auth.create_user(name, PASSWORD)
+    login(c)
+    for name in ('customer', 'sibling'):
+        assert assign(c, name, 'parent').is_success
+    assert adjust(c, 'parent', 100, mode='daily').is_success
+    assert adjust(c, 'customer', 30, mode='daily').is_success
+    assert adjust(c, 'customer', 5, mode='daily', action='add').is_success
+    assert adjust(c, 'parent', 50, mode='daily', action='add').is_success
+    login(c, 'parent')
+    def dashboard():
+        return c.get('/admin/api/team/members?days=7&application=batch').json()
+    page = dashboard()
+    group = page['quota']
+    assert group['group_capacity'] == 150 and group['free'] == 115 and group['allocatable'] == 70
+    assert [r['username'] for r in page['members']] == ['customer', 'sibling']
+    assert page['members'][0]['quota'] == {'base':30,'extra':5,'remaining':35}
+    assert adjust(c, 'customer', 50, mode='daily', version=group['version']).is_success
+    assert adjust(c, 'sibling', 1, mode='daily', version=group['version']).status_code == 409
+    assert dashboard()['quota']['free'] == 95 and dashboard()['quota']['allocatable'] == 50
+    clock[0] = group['next_reset_at']
+    assert clock[0] % 86400 == 16 * 3600
+    assert dashboard()['quota']['free'] == 50
+    assert dashboard()['members'][0]['quota'] == {'base':50,'extra':0,'remaining':50}
+    login(c, 'customer')
+    page = dashboard()
+    assert page['members'] == [] and 'group_capacity' not in page['quota'] and 'version' not in page['quota']
+    assert page['self']['quota']['remaining'] == 50
+    login(c, 'outside')
+    page = dashboard()
+    assert page['quota']['next_reset_at'] is None and page['self']['quota']['remaining'] is None
+
+
 def test_reserve_report_retry_and_late_completion(env):
     c, a, clock = env
     login(c)

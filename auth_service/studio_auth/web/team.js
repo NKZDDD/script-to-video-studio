@@ -33,6 +33,8 @@ function clearTeam() {
   teamPage = 1;
   document.querySelector('#team-days').value = '0';
   document.querySelector('#team-results').replaceChildren();
+  document.querySelector('#team-quota').replaceChildren();
+  document.querySelector('#team-quota').hidden = true;
   document.querySelector('#team-workspace').hidden = true;
   document.querySelector('#team-pager').hidden = true;
 }
@@ -46,12 +48,91 @@ function usageCard(account, own, now) {
   const models = account.models.map(m => `<tr><td>${esc(m.model || '未记录模型')}</td><td>${m.kind==='video'?'视频':'图片'}</td>${columns.map(k => `<td>${m[k]}</td>`).join('')}<td>${m.execution_failed}</td></tr>`).join('');
   const period = account.usage_from ? `<p class="muted">可见用量自 ${esc(date(account.usage_from))} 起。</p>` : '';
   return `<article class="card usage-card"><div class="usage-title"><h3>${esc(account.username)}</h3><span class="badge ${state==='正常'?'':'bad'}">${state}</span>
-    <button data-quota="${esc(account.username)}">${own ? '我的额度' : '分配额度'}</button>
     ${!own && account.enabled ? `<button class="disable-child" data-disable="${esc(account.username)}">停用子账号</button>` : ''}</div>
     <dl>${labels.map((label,i)=>`<div><dt>${label}</dt><dd>${counts[i]}</dd></div>`).join('')}</dl>
     ${models ? `<p><strong>执行失败 ${executionFailures} 次</strong>，其中明确失败 ${counts[1]} 次，其余为执行报错后待核对或待取回的记录。</p>` : ''}
     ${period}${models ? `<details><summary>按模型查看</summary><div class="model-scroll"><table><thead><tr><th>模型</th><th>类型</th>${labels.map(v=>`<th>${v}</th>`).join('')}<th>执行失败</th></tr></thead><tbody>${models}</tbody></table></div></details>` : '<p class="muted">所选时段暂无生成记录。</p>'}</article>`;
 }
+
+const quotaTimes = n => n == null ? '不限额' : n + ' 次';
+
+function renderTeamQuota(data) {
+  const panel = $('#team-quota'), q = data.quota;
+  const reset = q.next_reset_at == null ? '跨日保留，不自动重置' :
+    new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', month:'numeric', day:'numeric',
+      hour:'2-digit', minute:'2-digit', hourCycle:'h23'}).format(q.next_reset_at * 1000) + '（北京时间）';
+  panel.hidden = false;
+  panel.dataset.version = q.version || '';
+  panel.dataset.mode = q.mode;
+  panel.removeAttribute('aria-busy');
+  const summary = data.total
+    ? `<div><dt>组总额度</dt><dd>${quotaTimes(q.group_capacity)}</dd></div>
+       <div><dt>我可用</dt><dd data-quota-free>${quotaTimes(q.free)}</dd></div>
+       <div><dt>还能分配</dt><dd data-quota-allocatable>${quotaTimes(q.allocatable)}</dd></div>`
+    : `<div><dt>我可用</dt><dd>${quotaTimes(data.self.quota.remaining)}</dd></div>`;
+  panel.innerHTML = `<h2>${data.total ? '子账号额度分配' : '我的额度'}</h2>
+    <dl class="quota-totals">${summary}<div><dt>下次刷新</dt><dd>${esc(reset)}</dd></div></dl>`;
+  if (!data.total) return;
+  const unlimited = q.group_capacity == null;
+  const hint = q.mode === 'daily' ? '每天恢复到填写的次数。' : '分配次数跨日保留。';
+  panel.insertAdjacentHTML('beforeend', `<p class="muted">填写每人的专属总次数。把 30 改成 50，就多分 20 次。${hint}${unlimited ? '留空表示不限额。' : ''}</p>
+    <div class="quota-rows">${data.members.map(member => {
+      const name = esc(member.username), share = member.quota;
+      return `<form class="quota-row" data-user="${name}" data-saved="${share.base ?? ''}">
+        <div><strong>${name}</strong><small data-quota-left>剩余 ${quotaTimes(share.remaining)}</small></div>
+        <label>专属次数<input name="share" aria-label="${name} 专属次数" type="number" min="0" step="1" max="1000000000"
+          ${unlimited ? 'placeholder="不限额"' : 'required'} value="${share.base ?? ''}"></label>
+        <button type="submit" disabled>保存</button>
+        ${share.extra ? `<small class="quota-extra">今日另有 ${share.extra} 次临时额度</small>` : ''}
+        <output role="status"></output></form>`;
+    }).join('')}</div>`);
+}
+
+const teamQuotaPanel = document.querySelector('#team-quota');
+function updateShareButton(form) {
+  const input = form.elements.share;
+  form.querySelector('button').disabled = teamQuotaPanel.hasAttribute('aria-busy') ||
+    input.value === form.dataset.saved || !input.validity.valid;
+}
+teamQuotaPanel.addEventListener('input', event => {
+  const input = event.target;
+  if (input.name !== 'share') return;
+  updateShareButton(input.form);
+  input.form.querySelector('output').textContent = '';
+});
+teamQuotaPanel.addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.target, panel = teamQuotaPanel;
+  if (!accountCsrf || panel.getAttribute('aria-busy') === 'true') return;
+  const input = form.elements.share, output = form.querySelector('output');
+  const amount = input.value === '' ? null : input.valueAsNumber;
+  panel.setAttribute('aria-busy', 'true');
+  input.disabled = true;
+  panel.querySelectorAll('form').forEach(updateShareButton);
+  output.textContent = '正在保存…';
+  try {
+    const updated = await api('quotas/'+encodeURIComponent(form.dataset.user),
+      {action:'set', amount, mode:panel.dataset.mode, version:panel.dataset.version});
+    if (!form.isConnected) {
+      if (accountCsrf) await loadTeam();
+      return;
+    }
+    panel.dataset.version = updated.version;
+    panel.querySelector('[data-quota-free]').textContent = quotaTimes(updated.unallocated_remaining);
+    panel.querySelector('[data-quota-allocatable]').textContent = quotaTimes(updated.allocatable);
+    form.dataset.saved = input.value = updated.base ?? '';
+    form.querySelector('[data-quota-left]').textContent = '剩余 ' + quotaTimes(updated.remaining);
+    output.textContent = '已保存';
+  } catch (err) {
+    if (form.isConnected) output.textContent = err.code === 'quota_changed' ? '额度已更新，请点页面上方的「刷新」后重新分配。' : err.message;
+  } finally {
+    if (form.isConnected) {
+      panel.removeAttribute('aria-busy');
+      input.disabled = false;
+      panel.querySelectorAll('form').forEach(updateShareButton);
+    }
+  }
+});
 
 async function loadTeam() {
   const ticket = ++teamRequest;
@@ -68,6 +149,7 @@ async function loadTeam() {
   renderTeamApplications(data.applications,data.application);
   const pages = Math.max(1, Math.ceil(data.total / 50));
   if (teamPage > pages) { teamPage = pages; return loadTeam(); }
+  renderTeamQuota(data);
   $('#team-results').innerHTML = '<h2>我的用量</h2>'+usageCard(data.self,true,data.server_time)
     +(data.total ? `<h2>直属子账号 <small>${data.total}</small></h2>`+data.members.map(m=>usageCard(m,false,data.server_time)).join('') : '');
   $('#team-pager').hidden = pages <= 1;

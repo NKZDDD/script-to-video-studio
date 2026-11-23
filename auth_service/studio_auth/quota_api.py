@@ -56,7 +56,8 @@ def display(info, editable):
     names = ('mode', 'base', 'extra', 'remaining', 'held', 'spent', 'child', 'version')
     out = {k: info[k] for k in names}
     if editable or not info['child']:
-        out.update(group_capacity=info['capacity'], unallocated_remaining=info['free'], group_used=info['group_used'])
+        out.update(group_capacity=info['capacity'], unallocated_remaining=info['free'],
+                   allocatable=info['allocatable'], group_used=info['group_used'])
     return dict(out, editable=editable)
 
 

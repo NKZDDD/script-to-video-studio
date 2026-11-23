@@ -10,8 +10,15 @@
   function inputs() {
     const add = fields.action.value === 'add';
     fields.mode.disabled = info.child || add;
+    document.querySelector('#quota-mode').hidden = fields.mode.disabled;
+    const cycle = document.querySelector('#quota-cycle-note');
+    cycle.hidden = !fields.mode.disabled;
+    cycle.textContent = (info.child ? '沿用主账号周期 · ' : '当前周期 · ') +
+      (info.mode === 'daily' ? '每日北京时间 00:00 重置' : '跨日保留');
     fields.unlimited.disabled = add || (info.child && info.group_capacity != null);
     fields.amount.disabled = !add && fields.unlimited.checked;
+    document.querySelector('#quota-unlimited').hidden = fields.unlimited.disabled;
+    document.querySelector('#quota-amount').hidden = fields.amount.disabled;
     fields.amount.min = add ? 1 : 0;
     document.querySelector('#quota-label').textContent = add ? '追加次数' : info.child ? '子账号专属次数' : '组总次数';
     document.querySelector('#quota-help').textContent = info.child
@@ -42,6 +49,7 @@
     info = null;
     document.querySelector('#quota-title').textContent = '生成次数额度 · ' + name;
     document.querySelector('#quota-error').textContent = '';
+    document.querySelector('#quota-notice').textContent = '';
     summary.textContent = '正在读取额度…';
     document.querySelector('#quota-fields').hidden = true;
     dialog.showModal();
@@ -56,10 +64,6 @@
   document.querySelector('#users').addEventListener('click', e => {
     const b = e.target.closest('[data-action="quota"]');
     if (b) open(rows[Number(b.dataset.index)].username);
-  });
-  document.querySelector('#team-results').addEventListener('click', e => {
-    const b = e.target.closest('[data-quota]');
-    if (b) open(b.dataset.quota);
   });
   fields.action.onchange = () => {
     fields.mode.value = info.mode;
@@ -82,7 +86,7 @@
                   amount:fields.amount.disabled ? null : Number(fields.amount.value)};
     try {
       const data = await api(endpoint(), body);
-      if (id === ticket && dialog.open) { render(data); message('额度已保存'); }
+      if (id === ticket && dialog.open) { render(data); document.querySelector('#quota-notice').textContent = '额度已保存'; }
     } catch (e) {
       if (id === ticket && dialog.open) error.textContent = e.message;
     } finally { save.disabled = false; }

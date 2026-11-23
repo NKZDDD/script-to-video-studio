@@ -5,6 +5,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import Field
 
+from . import quota
+
 from .admin import Body, WEB, browser_session, current, target_name
 from .service import AuthError, applications_for
 from .store import audit
@@ -105,6 +107,17 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
         accounts = {r['id']: dict(username=r['username'], enabled=bool(r['enabled']), expires_at=r['expires_at'],
                                   usage_from=r['usage_from'], models=[]) for r in rows}
         accounts[uid] = dict(username=user['username'], enabled=True, expires_at=user['expires_at'], usage_from=0, models=[])
+        now = auth.now()
+        balances = quota.group_balances(db, quota.owner_of(db, uid), accounts, now)
+        for member_id, account in accounts.items():
+            b = balances[member_id]
+            account['quota'] = {key: b[key] for key in ('base', 'extra', 'remaining')}
+        own_balance = balances[uid]
+        quota_view = dict(mode=own_balance['mode'], next_reset_at=(
+            (quota.day_number(now)+1)*86400-8*3600 if own_balance['mode']=='daily' else None))
+        if total:
+            quota_view.update(group_capacity=own_balance['capacity'], free=own_balance['free'], allocatable=own_balance['allocatable'],
+                              version=own_balance['version'])
         slots = ','.join('?' for _ in accounts)
         results = db.execute(f"""
             SELECT r.user_id, json_extract(r.payload,'$.model') model,
@@ -126,7 +139,7 @@ def members(request: Request, page: int = Query(1, ge=1, le=1000000), days: int 
             grouped[key][status] += r['n']
             grouped[key]['execution_failed'] += r['execution_failed']
     own = accounts.pop(uid)
-    return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': auth.now(),
+    return {'self': own, 'members': list(accounts.values()), 'total': total, 'page': page, 'server_time': now, 'quota': quota_view,
             'applications': apps, 'application': selected}
 
 

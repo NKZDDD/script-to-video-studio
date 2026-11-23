@@ -45,8 +45,8 @@ def bonus_today(config, day):
     return config['bonus'] if config['bonus_day'] == day else 0
 
 
-def balance(db, uid, now):
-    owner = owner_of(db, uid)
+def group_balances(db, owner, user_ids, now):
+    """Read one consistent set of group counters for the requested members."""
     group = policy(db, owner)
     day = day_number(now)
     cycle = group['epoch'] + (f'/{day}' if group['mode'] == 'daily' else '')
@@ -55,29 +55,38 @@ def balance(db, uid, now):
     group_used = sum(a+b for a,b in usage.values())
     shares = db.execute('SELECT s.* FROM quota_shares s JOIN team_members t ON t.child_id=s.child WHERE t.owner_id=?', (owner,))
     exclusive = recurring = 0
-    child_base = None if group['base'] is None else 0
-    child_bonus = 0
+    allocations = {}
     for row in shares:
         extra = bonus_today(row, day)
         exclusive += max(0, row['base'] + extra - sum(usage.get(row['child'], (0, 0))))
         recurring += row['base']
-        if row['child'] == uid:
-            child_base, child_bonus = row['base'], extra
+        allocations[row['child']] = (row['base'], extra)
     capacity = group['base']
     if capacity is not None:
         capacity += bonus_today(group, day)
     free = None if capacity is None else capacity - group_used - exclusive
-    held, spent = usage.get(uid, (0, 0))
-    is_child = uid != owner
-    remaining = free
-    if is_child and child_base is not None:
-        remaining = max(0, child_base + child_bonus - held - spent)
-        if capacity is not None:
-            remaining = min(remaining, max(0, capacity - group_used))
-    return dict(owner=owner, cycle=cycle, version=owner+'/'+group['revision']+'/'+str(day),
-                mode=group['mode'], child=is_child, base=child_base if is_child else group['base'],
-                extra=child_bonus if is_child else bonus_today(group, day), remaining=remaining,
-                held=held, spent=spent, free=free, capacity=capacity, recurring=recurring, group_used=group_used)
+    # Today's group top-up expires at midnight and cannot fund a recurring share.
+    allocatable = None if capacity is None else max(0, min(free, group['base'] - recurring))
+    default_share = (None if capacity is None else 0, 0)
+    common = dict(owner=owner, cycle=cycle, version=owner+'/'+group['revision']+'/'+str(day),
+                  mode=group['mode'], free=free, allocatable=allocatable, capacity=capacity, recurring=recurring, group_used=group_used)
+    result = {}
+    for uid in user_ids:
+        held, spent = usage.get(uid, (0, 0))
+        is_child = uid != owner
+        base, extra = allocations.get(uid, default_share) if is_child else (group['base'], bonus_today(group, day))
+        remaining = free
+        if is_child and base is not None:
+            remaining = max(0, base + extra - held - spent)
+            if capacity is not None:
+                remaining = min(remaining, max(0, capacity - group_used))
+        result[uid] = dict(common, child=is_child, base=base, extra=extra, remaining=remaining,
+                           held=held, spent=spent)
+    return result
+
+
+def balance(db, uid, now):
+    return group_balances(db, owner_of(db, uid), [uid], now)[uid]
 
 
 def change(db, uid, now, body):
