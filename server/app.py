@@ -1471,20 +1471,13 @@ def api_post(path: str, body: dict) -> dict:
         except Exception:                                   # noqa: BLE001
             pass                    # 没开项目也能导，只是写不进项目里
         limits = _material_limits(cfg, body.get("provider_sel") or {})
-        # **按体系出两份** —— 开着项目就按它的体系，没开项目按这个包默认建的
-        # 那一套。给错的代价很具体：通用十二环节没有场景状态图这一步，
-        # 契约里写着它，codex 就会产一批用不上的东西，还占参考图名额。
+        # 旧客户端仍可读取项目体系元数据，材料契约共用同一份。
         sid = (system_of(pj) if pj else "") or _new_system(body.get("system"))
-        text = _spec.render(limits, (pj.meta() or {}).get("project_name", "")
-                            if pj else "", sid)
+        meta = pj.meta() if pj else {}
+        text = _spec.render(limits, meta.get("title") or meta.get("project_name", ""))
         saved = ""
         if pj and body.get("save"):
-            # 文件名带体系 —— 两份并存时看得出哪份是哪套的
-            # 用 matspec 里那个短名（电影级十七章 / 通用十二环节）——
-            # system_label 带着版本号（「电影级十七章（V6.1）」），
-            # 进文件名会随版本号变，同一份契约在磁盘上换名字。
-            lab = (_spec.SYSTEMS.get(sid) or {}).get("label") or sid
-            rel = f"00_生产材料/生产材料契约_{lab}.md"
+            rel = "00_生产材料/生产材料契约.md"
             dst = pj.p(*rel.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             from core.store import write_text
@@ -1492,8 +1485,7 @@ def api_post(path: str, body: dict) -> dict:
             saved = rel
         return {"ok": True, "text": text, "limits": limits, "saved": saved,
                 "system": sid,
-                "system_label": (_spec.SYSTEMS.get(sid) or {}).get("label")
-                or system_label(sid)}
+                "system_label": system_label(sid)}
 
     if path == "/api/material/scan":
         """扫项目里约定的那个目录，找生产材料（JSONL 或 md）。
@@ -1511,6 +1503,8 @@ def api_post(path: str, body: dict) -> dict:
         out = []
         if os.path.isdir(d):
             for f in sorted(os.listdir(d)):
+                if f in ("生产材料契约.md", "生产材料契约_电影级十七章（v7.0 老李）.md", "生产材料契约_通用十二环节.md"):
+                    continue
                 # **契约推荐的是 JSONL，扫描必须认它。** 不认的话，
                 # codex 照契约交了 `生产材料.jsonl`，用户点扫描得到
                 # 「这个目录里没有 md」—— 文件就在眼前，而程序说没有。

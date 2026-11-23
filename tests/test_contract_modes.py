@@ -9,7 +9,7 @@ import zipfile
 import pytest
 
 from core import agent_handoff as H, agent_projects as A, matimport as M, matspec, produce
-from core.reference_contract import REVISION, SCOPE_MARKER
+from core.reference_contract import OLD_PROJECT_MODES, PROJECT_MODES, REVISION, SCOPE_MARKER
 from core.store import write_json
 from test_agent_workspace import pj, plan_for, publish, CAPS  # noqa: F401
 from test_single_handoff import plan
@@ -111,6 +111,21 @@ def test_old_project_refresh_and_export_preserve_locked_and_published_files(pj):
                 assert archive.read(p.relative_to(Path(pj.root)).as_posix()) == before[p]
     assert {p: p.read_bytes() for p in protected} == before
     assert pj.tasks() == tasks_before
+
+
+def test_existing_contract_refresh_updates_only_its_generated_introduction(pj):
+    for name in ("production-contract.md", "AGENT_TASK.md"):
+        path = Path(pj.p("00_项目说明", name))
+        current = path.read_bytes() + b"\r\n" + OLD_PROJECT_MODES.encode()
+        path.write_bytes(current.replace(PROJECT_MODES.encode(), OLD_PROJECT_MODES.encode(), 1))
+        A.update_reference_contract(pj)
+        assert path.read_bytes() == current
+        A.update_reference_contract(pj)
+        assert path.read_bytes() == current
+    with zipfile.ZipFile(H.export_package(pj)["file"]) as archive:
+        for name in ("AGENT_TASK.md", "生产材料契约.md", "00_项目说明/production-contract.md"):
+            doc = archive.read(name).decode()
+            assert "电影级十七章" not in doc and "通用十二环节" not in doc
 
 
 def test_bundled_audit_studio_profile_checks_handoff_refs_without_invented_fields():

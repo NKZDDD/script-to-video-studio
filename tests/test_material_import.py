@@ -657,57 +657,28 @@ class ContractComplianceTests(unittest.TestCase):
             self.assertIn(title, txt, f"AUDIT 里有「{title}」但契约没渲染它")
 
 
-class PerSystemContractTests(unittest.TestCase):
-    """契约按体系出两份（用户：「需要按照项目体系来给两份契约」）。
-
-    同一份发给两套的代价很具体：通用十二环节压根没有场景状态图这一步，
-    契约里写着它，codex 就会产一批这套体系用不上的东西 ——
-    而且它还占着参考图的名额。
-    """
-
-    def test_the_general_system_has_no_scene_state(self):
+class UnifiedContractTests(unittest.TestCase):
+    def test_project_system_does_not_select_a_writing_contract(self):
         from core import matspec as S
-        v61 = S.render({"image": 6}, "剧", "v61")
-        self.assertNotIn("03b_场景状态图", v61.split("## 输出目录与分类", 1)[1].split("## ", 1)[0])
-        self.assertNotIn("场景状态提示词", v61)
-        self.assertIn("没有场景状态图", v61)
+        text = S.render(project_name="剧")
+        for system in ("v34", "v61", "未知"):
+            self.assertEqual(text, S.render(project_name="剧", system=system))
+        self.assertEqual(text.count("```jsonl"), 1)
+        self.assertIn(S.single_jsonl_schema(), text)
+        for obsolete in ("电影级十七章", "通用十二环节", "n1_truth.json", "s1_global.json"):
+            self.assertNotIn(obsolete, text)
 
-    def test_the_general_system_has_only_its_six_asset_families(self):
-        """★ 通用版自己只建六个资产目录（stages._CAT_DIR）——
-        造型/服饰/载具/特效那几类产了它用不上。"""
+    def test_documented_families_match_actual_import_paths(self):
         from core import matspec as S
-        v61 = S.render({"image": 6}, "剧", "v61")
-        for gone in ("人物造型资产", "服饰资产", "载具资产", "特效资产"):
-            self.assertNotIn(gone, v61, f"通用版契约里不该有 {gone}")
-        for keep in ("人物身份资产", "场景资产", "道具资产",
-                     "连续状态资产", "群体资产", "生物资产"):
-            self.assertIn(keep, v61)
-
-    def test_the_family_table_matches_where_things_actually_land(self):
-        """★ 契约说的落点必须就是实际落点 —— 说一套落一套是最贵的那种错。"""
-        from core import matspec as S
-        for sid in ("v34", "v61"):
-            for fam, where in S.SYSTEMS[sid]["families"]:
-                # 表里那一行有两种写法：纯前缀（`CHAR / PH`），
-                # 和带条件的（`ABC（整板）`、`ABC + region 字段`）——
-                # 交接板的两类 key 前缀一样，分路靠的是 `region` 字段。
-                head = fam.split(" / ")[0].split(" + ")[0].split("（")[0]
-                key = "PRJ__" + head.strip() + "_001_R01"
-                u = {"stem": key, "canonical_id": key, "kind": "image",
-                     "filename": key + ".png", "episode": "", "seg": ""}
-                if "region" in fam:
-                    u["region"] = "A"
-                got = M.out_path(u)
-                self.assertIn(where.split("/")[-1], got,
-                              f"{sid} 契约说 {fam} → {where}，实际落 {got}")
-
-    def test_the_cinematic_contract_keeps_scene_state(self):
-        from core import matspec as S
-        self.assertIn("03b_场景状态图", S.render({"image": 6}, "剧", "v34"))
-
-    def test_an_unknown_system_falls_back_instead_of_crashing(self):
-        from core import matspec as S
-        self.assertIn("生产材料契约", S.render(None, "", "什么鬼"))
+        text = S.render()
+        for family, directory in S.FAMILIES:
+            self.assertIn(f"- `{family}` → `{directory}`", text)
+            for prefix in family.split("（")[0].split(" + ")[0].split(" / "):
+                key = "PRJ__" + prefix + "_001_R01"
+                image = {"stem": key, "kind": "image", "filename": key + ".png"}
+                if "region" in family:
+                    image["region"] = "A"
+                self.assertIn(directory + "/", M.out_path(image))
 
 
 class DeclaredParamsTests(unittest.TestCase):
@@ -901,50 +872,34 @@ class ScanTests(unittest.TestCase):
         self.assertEqual([f["name"] for f in r["files"]], ["老材料.md"])
 
 
-class CombinedPackageTests(unittest.TestCase):
-    """综合包（不给 --system 打的那个）里，两套体系都能建项目 ——
-    所以契约还是两份，跟的是**项目**的体系，不是 exe。
-
-    两套体系的代码本来就始终都打进包里（`打包exe.py` 的注释说清了：
-    真裁掉另一套，拿错包打开老项目会把产物全判成「还没做」，重跑花第二份钱）。
-    单体系包限制的只是「新建项目能选哪套」。
-    """
-
-    def test_the_contract_follows_the_project_not_the_exe(self):
-        """★ 同一个包、两个项目，各拿到自己那一份。"""
-        import tempfile
+class ContractExportTests(unittest.TestCase):
+    def test_export_saves_the_same_contract_for_both_project_types(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
         from core.store import Project
         from server import app as A
-        got = {}
+        documents = []
         for sid in ("v34", "v61"):
-            root = tempfile.mkdtemp()
-            pj = Project(root); pj.init_dirs()
-            pj.save_meta({"project_name": "剧", "system": sid})
-            r = A.api_post("/api/material/spec",
-                           {"project_root": root, "save": True})
-            got[sid] = r
-            self.assertEqual(r["system"], sid)
-        self.assertIn("03b_场景状态图", got["v34"]["text"])
-        self.assertNotIn("03b_场景状态图", got["v61"]["text"].split("## 输出目录与分类", 1)[1].split("## ", 1)[0])
-        self.assertNotEqual(got["v34"]["saved"], got["v61"]["saved"])
+            with TemporaryDirectory() as root:
+                pj = Project(root)
+                pj.init_dirs()
+                pj.save_meta({"project_name": "剧", "system": sid})
+                result = A.api_post("/api/material/spec", {"project_root": root, "save": True})
+                self.assertEqual(result["system"], sid)
+                self.assertEqual(result["saved"], "00_生产材料/生产材料契约.md")
+                self.assertEqual((Path(root) / result["saved"]).read_text(encoding="utf8"), result["text"])
+                files = A.api_post("/api/material/scan", {"project_root": root})["files"]
+                self.assertEqual(files, [])
+                documents.append(result["text"])
+        self.assertEqual(documents[0], documents[1])
 
-    def test_without_a_project_the_page_choice_decides(self):
-        """★ 没开项目时后端回落 NEW_SYSTEM（电影级）——
-        综合包里你选着「通用十二环节」却会导出电影级那份，
-        里面写着场景状态图和造型/服饰/载具/特效。
-        单体系包里回落永远对，所以这个坑只在综合包里出现。
-        """
+    def test_standalone_export_accepts_old_clients_system_parameter(self):
         from server import app as A
-        r = A.api_post("/api/material/spec", {"system": "v61"})
-        self.assertEqual(r["system"], "v61")
-        self.assertNotIn("03b_场景状态图", r["text"].split("## 输出目录与分类", 1)[1].split("## ", 1)[0])
-
-    def test_the_page_sends_its_choice(self):
-        """★ 后端支持了不算完 —— 页面不发这个值，支持了也用不上。"""
-        from core.store import read_text
-        html = read_text("web/index.html")
-        i = html.index("/api/material/spec")
-        self.assertIn("defaultSystem()", html[i:i + 400])
+        result = A.api_post("/api/material/spec", {})
+        old_client = A.api_post("/api/material/spec", {"system": "v61"})
+        self.assertEqual(old_client["system"], "v61")
+        self.assertEqual(result["text"], old_client["text"])
+        self.assertEqual(result["saved"], "")
 
 
 class TwoSchemasTests(unittest.TestCase):

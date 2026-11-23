@@ -204,7 +204,7 @@ function handoff() {
 }
 function remotePanel() {
  const r=S.remote?.root===S.root?S.remote:null;
- return `<div class="rv-panel"><div class="rv-row"><h3>Codex 不在这台机器上</h3><div class="rv-actions">${btn('导出交接包','handoff-export')}${fileButton('release-file','导入材料或发布包…','.jsonl,.zip','',false)}</div></div><p class="rv-caption">导出的压缩包里已经有剧本全文、生产材料契约、已有分析和完整技能。把这一个文件交给 Codex 即可，不用再另附剧本。交回的 .jsonl 按旧契约导入成任务；交回的发布 zip 仍按校验接收。</p>${r?`<div class="rv-notice ${r.error?'is-error':''}">${r.html}</div>`:''}</div>`;
+ return `<div class="rv-panel"><div class="rv-row"><h3>Codex 不在这台机器上</h3><div class="rv-actions">${btn('导出交接包','handoff-export')}${fileButton('release-file','导入材料或发布包…','.jsonl,.zip','',false)}</div></div><p class="rv-caption">导出的压缩包里已经有剧本全文、生产材料契约、已有分析和完整技能。把这一个文件交给 Codex 即可，不用再另附剧本。Studio 按生产材料契约导入 .jsonl，也可接收通过校验的发布 zip。</p>${r?`<div class="rv-notice ${r.error?'is-error':''}">${r.html}</div>`:''}</div>`;
 }
 const assemblySubmissions=new Set();
 function cancelAssemble(){if(S.asm)S.asm.controller?.abort();S.asm=null;}

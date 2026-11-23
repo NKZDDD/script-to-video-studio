@@ -20,7 +20,8 @@ import weakref
 
 from . import paths, probe, submitted, independent_c, single_handoff
 from .reference_contract import (MARKER as REFERENCE_MARKER, RULES as REFERENCE_RULES,
-                                 SCOPE as CONTRACT_SCOPE, SCOPE_MARKER, REVISION as CONTRACT_REVISION)
+                                 SCOPE as CONTRACT_SCOPE, SCOPE_MARKER, REVISION as CONTRACT_REVISION,
+                                 OLD_PROJECT_MODES, PROJECT_MODES)
 from .store import LOCK, Project, read_json, read_text, write_json, write_text
 from .local_timing import timed_lock
 from .video_duration import positive_seconds
@@ -558,7 +559,14 @@ def update_reference_contract(pj: Project, *, background=False) -> None:
                 CONTRACT_SCOPE + "\n\n## 原项目内容（保留）\n\n"
                 "下文项目编号、路径和锁定选项继续有效；涉及新旧输出格式时按上面的模式适用范围读取。\n\n").encode("utf-8")
             additions = [text for marker, text in rules if marker.encode("utf-8") not in original]
-            updated = prefix + original + "".join("\n\n" + text for text in additions).encode("utf-8")
+            content = original
+            if not prefix and OLD_PROJECT_MODES.encode() in original:
+                # Update only the generated introduction, preserving custom text and historical revision.
+                start, marker, body = original.partition(SCOPE_MARKER.encode())
+                intro, table, tail = body.partition(b"| ")
+                if table:
+                    content = start + marker + intro.replace(OLD_PROJECT_MODES.encode(), PROJECT_MODES.encode(), 1) + table + tail
+            updated = prefix + content + "".join("\n\n" + text for text in additions).encode("utf-8")
             if updated == original:
                 continue
             temp = doc.with_name(doc.name + "." + uuid.uuid4().hex + ".tmp")

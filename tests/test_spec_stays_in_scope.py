@@ -112,17 +112,15 @@ class SpecScopeTests(unittest.TestCase):
     def test_the_sample_is_still_compliant(self):
         """★ 边界收紧了，示例仍然要 0 条问题导入。
 
-        新旧模式示例分别导入，不能把独立的示例文件合并成一个项目。
+        两种项目导出的正文都应只有一个可独立导入的当前示例。
         """
         import re
         from core import matimport as M
         for sid, text in self.texts.items():
             examples = re.findall(r'```jsonl\n(.*?)\n```', text, re.S)
-            self.assertEqual(len(examples), 2, sid)
-            for example in examples:
-                units = M.parse(example)
-                bad = [i for i in M.audit(units) if i["level"] == "error"]
-                self.assertEqual(bad, [], f"{sid}: 示例自己不合格 {bad}")
+            self.assertEqual(examples, [matspec.single_jsonl_schema()], sid)
+            units = M.parse(examples[0])
+            self.assertEqual(M.audit(units), [], sid)
 
 
 if __name__ == "__main__":

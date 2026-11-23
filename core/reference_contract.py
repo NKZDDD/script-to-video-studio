@@ -3,8 +3,10 @@
 MARKER = "<!-- studio-reference-punctuation-v1 -->"
 
 # A documentation revision, independent of the installed EXE and project locks.
-REVISION = "2026.11.21.1"
+REVISION = "2026.11.23.1"
 SCOPE_MARKER = "<!-- studio-contract-scope-2026-10-27-2 -->"
+PROJECT_MODES = "交接字段按下表填写。沿用故事板的项目可以继续引用已登记的故事板。"
+OLD_PROJECT_MODES = "下表的旧整板流程用于对应旧电影级项目；通用十二环节原有故事板流程继续保留，实际目录以本契约的「输出目录与分类」为准。"
 SCOPE = f"""{SCOPE_MARKER}
 ## 契约版本与模式适用范围
 
@@ -12,7 +14,7 @@ SCOPE = f"""{SCOPE_MARKER}
 
 先按项目已确认的交接模式读取对应规则。新建 Liam-2 / Liam-3 项目采用已确认的 c_then_a_b 时使用下表第一行；旧项目不因更新契约自动切换工艺。没有交接需求时不强制建立交接图。
 
-下表的旧整板流程用于对应旧电影级项目；通用十二环节原有故事板流程继续保留，实际目录以本契约的「输出目录与分类」为准。
+{PROJECT_MODES}
 
 | 模式 | 图片标记与依赖 | 视频引用 | 输出分类 |
 |---|---|---|---|

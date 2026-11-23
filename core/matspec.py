@@ -182,77 +182,25 @@ TASK_FIELDS = {
 # 老名字还有人用的话指到任务那套 —— 但契约正文已经分开写了。
 NEEDS = TASK_FIELDS
 
-# 每一类落哪个目录 —— **按体系分两份**。用户原话（2026-08-25）：
-# 「需要按照项目体系来给两份契约」。同一份发给两套的代价很具体：
-# 通用十二环节压根没有场景状态图这一步，契约里写着它，codex 就会产一批
-# 这套体系用不上的东西 —— 而且它占着参考图的名额。
-_ASSET_LINE = ("02_固定资产/<家族目录>/  提示词 → 03_提示词/资产生产提示词/")
-_SB_LINE = "04_故事板/  提示词 → 03_提示词/故事板提示词/"
-_BOARD_LINE = "04_交接板/  提示词 → 03_提示词/交接板提示词/"
-_REGION_LINE = "04_交接板/区域图/  提示词 → 03_提示词/交接板提示词/"
-_VIDEO_LINE = "05_分段视频/  提示词 → 03_提示词/视频提示词/"
-_SCSTATE_LINE = "03b_场景状态图/  提示词 → 03_提示词/场景状态提示词/"
-_HANDOFF_LINE = "04_交接图/（C、A、B 平铺）/  提示词 → 03_提示词/交接图提示词/"
+# JSONL 任务共用 matimport.out_path 的目录规则，旧项目标识只随任务保存。
+DIRS = {
+    "固定资产": ("02_固定资产/<家族目录>/", "资产生产提示词"),
+    "场景状态图（按需）": ("03b_场景状态图/", "场景状态提示词"),
+    "独立交接图（C/A/B）": ("04_交接图/", "交接图提示词"),
+    "分段视频": ("05_分段视频/", "视频提示词"),
+    "已有材料的交接整板": ("04_交接板/", "资产生产提示词"),
+    "已有材料的交接区域图": ("04_交接板/区域图/", "资产生产提示词"),
+    "已有材料的故事板": ("04_故事板/", "故事板提示词"),
+}
 
-# 家族前缀 → 落哪个子目录。**和 matimport.out_path 是同一张表**，
-# 所以契约说的落点就是实际落点。
-_FAMILIES_V34 = [
+FAMILIES = [
     ("CHAR / PH", "人物身份资产"), ("LOOK / LK", "人物造型资产"),
     ("CT", "连续状态资产"), ("COST", "服饰资产"), ("LOC", "场景资产"),
     ("PROP", "道具资产"), ("VEH", "载具资产"), ("CRE", "生物资产"),
-    ("GRP", "群体资产"), ("VFX", "特效资产"),
-    # v7.0：故事板整条换成 ABC 交接板。整板和区域图**分目录**：
-    # 一个是上游（不喂视频），一个是视频真正引用的 —— 混在一起，
-    # 「哪张能喂视频」只能靠文件名认，而认错不报错。
+    ("GRP", "群体资产"), ("VFX", "特效资产"), ("SCSTATE / SCST", "03b_场景状态图"),
     ("ABC（整板）", "04_交接板"), ("ABC + region 字段", "04_交接板/区域图"),
-    ("SCSTATE / SCST", "03b_场景状态图"),
+    ("SBSHEET / SBPKG / STORYBOARD", "04_故事板"),
 ]
-# 通用十二环节自己跑 LLM 时只建六个资产目录（core/stages._CAT_DIR）——
-# 这六个和下面这六个家族一一对上，所以导入的落点和它自己跑出来的一致。
-# 造型/服饰/载具/特效那几类它没有，别让 codex 产。
-_FAMILIES_V61 = [
-    ("CHAR / PH", "人物身份资产"), ("LOC", "场景资产"), ("PROP", "道具资产"),
-    ("CT", "连续状态资产"), ("GRP", "群体资产"), ("CRE", "生物资产"),
-    ("SBSHEET / SBPKG", "04_故事板"),
-]
-
-SYSTEMS = {
-    "v34": {
-        "label": "电影级十七章（v7.0 老李）",
-        # 中间产物的文件名按体系写。两套的环节号和产物名完全不同
-        # （n1..n14 / s1..s12），写错的代价不是报错 —— 是 codex 拿着一份
-        # 「看起来很具体」的说明去核对，发现对不上，然后不知道该信哪句。
-        "stage_count": 17,
-        "midfiles": "`n1_truth.json`、`n9_shots.json`、`n10_segs.json` 之类",
-        "dirs": {"资产（人物/造型/连续状态/服饰/场景/道具/载具/生物/群体/特效）":
-                 _ASSET_LINE,
-                 "场景状态图": _SCSTATE_LINE,
-                 "独立交接图（c_then_a_b，HANDOFF）": _HANDOFF_LINE,
-                 "旧模式交接板整板": _BOARD_LINE,
-                 "旧模式交接板区域图（A/B/C）": _REGION_LINE,
-                 "分段视频": _VIDEO_LINE},
-        "families": _FAMILIES_V34,
-        "note": "这套体系有场景状态图（同一个场景在不同剧情时刻的状态）。"
-                "当前独立单图交接按 c_then_a_b 编译；原 ABC 整板及独立 C → AB 模式继续兼容。"
-                "视频引用哪类交接图取决于明确选择的模式，不强制新增故事板。",
-    },
-    "v61": {
-        "label": "通用十二环节",
-        "stage_count": 12,
-        "midfiles": "`s1_global.json`、`s2_segments.json`、`s8_compile.json` 之类",
-        "dirs": {"资产（人物/场景/道具/连续状态/群体/生物）": _ASSET_LINE,
-                 "独立交接图（c_then_a_b，HANDOFF）": _HANDOFF_LINE,
-                 "故事板": _SB_LINE,
-                 "分段视频": _VIDEO_LINE},
-        "families": _FAMILIES_V61,
-        "note": "**这套体系没有场景状态图**，也没有造型 / 服饰 / 载具 / 特效"
-                "这几类资产 —— 别产，产了这套体系用不上，"
-                "而它还占着参考图的名额。",
-    },
-}
-
-# 老调用还在用 DIRS 的话给它电影级那份 —— 但新代码走 SYSTEMS。
-DIRS = SYSTEMS["v34"]["dirs"]
 
 # 项目参数：**由材料自己申报，程序不拿它当限制**。用户原话（2026-08-25）：
 # 「项目参数也写进契约但是是他给你的不能做任何的限制」。
@@ -411,15 +359,9 @@ def json_schema() -> str:
 
 
 def jsonl_schema(system: str = "v34") -> str:
-    """推荐格式：一行一条 JSON。**按体系两份。**
+    """保留 ABC 整板和故事板的历史 JSONL 样例，用于验证旧材料的导入。
 
-    以前只有一份，两套体系共用 —— 而 v7.0 把电影级的故事板整条换成了
-    ABC 交接板，通用十二环节没这回事。共用一份的话，总有一套拿到的示例
-    在教它产一批本体系用不上的东西。本函数保留旧模式字段示例；
-    当前独立单图示例由 single_jsonl_schema 提供，不能混用。
-
-    这份旧样例演示可导入的字段形状：引用链闭合、编号连续、申报与任务数一致。
-    提示词仍为占位内容，不能直接用于生产。完整新模式示例由 single_jsonl_schema 提供。
+    对外契约使用 single_jsonl_schema 的完整独立单图示例。
 
     第四样：**画幅每张各写各的**。人物立绘 3:4、空间母图和整板 16:9、
     A/B 区图 9:16（成片画幅）、C 区图 16:9（要看清整个空间）—— 全写同一个
@@ -623,18 +565,12 @@ MAT_NAME = "生产材料.jsonl"
 
 def render(limits: Optional[dict] = None, project_name: str = "",
            system: str = "v34") -> str:
-    """生成契约正文（md）。**按体系出两份** —— 两套的活不一样多。"""
-    sysm = SYSTEMS.get(system) or SYSTEMS["v34"]
+    """生成统一的 JSONL 契约。保留 system 参数，兼容已有调用。"""
     L = []
     a = L.append
-    a("# 生产材料契约"
-      + (f"｜{project_name}" if project_name else "")
-      + f"｜{sysm['label']}")
+    a("# 生产材料契约" + (f"｜{project_name}" if project_name else ""))
     a("")
     a(CONTRACT_SCOPE)
-    a("")
-    a(f"**这一份是给「{sysm['label']}」用的。** 两套体系的活不一样多，"
-      "别拿另一套的契约去产 —— " + sysm["note"])
     a("")
     a("这份是**程序要吃的结构**，从代码现算出来的（`core/matspec.py`）——"
       "所以它和实际要求永远是同一份东西，不会飘。")
@@ -687,18 +623,6 @@ def render(limits: Optional[dict] = None, project_name: str = "",
     a(single_jsonl_schema())
     a("```")
     a("")
-    a("### 旧模式字段示例（仅兼容参考）")
-    a("")
-    a("以下 " + ("ABC 整板与区域图" if system == "v34" else "通用故事板") +
-      " 示例只演示旧模式字段形状，含提示词占位内容，不是当前 c_then_a_b 的生产模板；"
-      "只有明确沿用该旧模式时参考它，并补齐本项目完整提示词。")
-    a("")
-    a("```jsonl")
-    a(jsonl_schema(system))
-    a("```")
-    a("")
-    if system != "v61":
-        a(independent_c.RULES)
     a(single_handoff.RULES)
     a("## 第一行：申报头（必须有）")
     a("")
@@ -740,6 +664,14 @@ def render(limits: Optional[dict] = None, project_name: str = "",
         for f, need, why in rows:
             a(f"- `{f}`{'（必填）' if need else ''} —— {why}")
         a("")
+        if kind == "image":
+            a("人物身份图可以按立绘构图单独填写画幅。例如这张图使用 3:4，上面的交接 C/A/B 使用项目视频的 16:9。")
+            a("```json")
+            a('{"kind":"image","key":"CHAR_001_R01","filename":"CHAR_001_R01.png","size":"3:4",'
+              '"prompt":"全身正面人物立绘，青年女性，黑色短发，身穿灰色工作服，双脚完整入画，浅灰背景。",'
+              '"reference_images":[]}')
+            a("```")
+            a("")
     a("### 参考图元素（`reference_images` / `handoff_refs` 里每一项）")
     a("")
     for f, need, why in REF_FIELDS:
@@ -813,8 +745,8 @@ def render(limits: Optional[dict] = None, project_name: str = "",
     a("")
     a("## 输出目录与分类")
     a("")
-    for what, where in sysm["dirs"].items():
-        a(f"- **{what}** → `{where}`")
+    for what, (output, prompts) in DIRS.items():
+        a(f"- **{what}** → `{output}`，提示词在 `03_提示词/{prompts}/`")
     a("")
     a("**视频不看 key 的前缀** —— `kind: \"video\"` 就落 `05_分段视频/`。"
       "契约要求视频的 key 是 `EP01-SEG01`（拼接按这个前缀挑本集分段），"
@@ -823,12 +755,11 @@ def render(limits: Optional[dict] = None, project_name: str = "",
     a("图片先按结构化模式路由：c_then_a_b + view → 04_交接图/ 同一目录平铺（C/A/B 靠文件名区分，"
       "资源树里各自独立可选），分类为 HANDOFF；"
       "此模式的 C 不放进 SCSTATE。"
-      + ("旧独立 C → 03b_场景状态图，旧 region → 04_交接板/区域图。" if system != "v61" else "")
-      + "其他图片再按 key 里的家族前缀算落点。JSONL 只要给 `filename`。"
-      "**这套体系认这些前缀**（不在表里的会落到人物身份资产，"
-      "所以别用表外的前缀）：")
+      "既有材料按其交接模式和家族编号落盘。只列入本项目实际要生产的任务。")
     a("")
-    for fam, where in sysm["families"]:
+    a("资产家族与目录如下。未识别的图片编号落入 `02_固定资产/其它资产/`。")
+    a("")
+    for fam, where in FAMILIES:
         a(f"- `{fam}` → `{where}`")
     a("")
     a("## 会被怎么验收")
@@ -846,10 +777,7 @@ def render(limits: Optional[dict] = None, project_name: str = "",
     a("")
     a("## 不需要的东西")
     a("")
-    a(f"程序原来那 {sysm.get('stage_count', '')} 个环节的中间产物"
-      f"（{sysm.get('midfiles', '')}）不是本次 JSONL 导入的必交文件。"
-      "Agent 仍须保存并审核必要的设计、依据和内部台账；内部记录与外部交付格式分开，"
-      "不能把不需要交给 Studio 理解为不需要完成内部工作。")
+    a("交回 JSONL 时，Studio 读取材料文件。Agent 自行保存和审核项目所需的设计依据及内部台账。")
     a("")
     a("## 程序查不了的，靠你保证")
     a("")
@@ -866,4 +794,9 @@ def render(limits: Optional[dict] = None, project_name: str = "",
     a("代价要说清：靠那些字段的几道闸门（时间线跳秒、装箱漏镜头、"
       "判定打架、集数对账）**查不了了**。所以上面「会被怎么验收」那几条"
       "是这条路上全部的检查 —— 剩下的靠你自己保证。")
+    a("")
+    a("## 兼容附录")
+    a("")
+    a("沿用独立 C 到 AB 双联板工艺的项目可查阅以下字段。")
+    a(independent_c.RULES)
     return "\n".join(L) + "\n"

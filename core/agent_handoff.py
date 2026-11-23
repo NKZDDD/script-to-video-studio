@@ -77,10 +77,9 @@ def export_package(pj: Project, limits=None) -> dict:
         raise ValueError("原文是空的。先在「Agent 契约」里补上剧本再导出，否则 Codex 还是没有可分析的原文")
     revision = next_revision(pj)
     root = Path(pj.root)
-    system = pj.meta().get("system") or "v34"
     files = {"AGENT_TASK.md": template(pj, lock, revision).encode("utf-8"),
              "剧本.txt": script.encode("utf-8"),
-             "生产材料契约.md": matspec.render(limits, pj.meta().get("title", ""), system).encode("utf-8"),
+             "生产材料契约.md": matspec.render(limits, pj.meta().get("title", "")).encode("utf-8"),
              "00_项目说明/production-contract.md": A.contract(pj, lock, remote=True).encode("utf-8"),
              "00_项目说明/production.schema.json": json.dumps(A.schema_document(), ensure_ascii=False, indent=2).encode("utf-8"),
              "production-material.schema.json": matspec.json_schema().encode("utf-8")}

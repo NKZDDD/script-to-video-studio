@@ -270,7 +270,7 @@ pre.log{background:#0a0c10;color:#b8c0cc;padding:10px;border-radius:6px;max-heig
       <b>导进来就能直接出图出片</b>，全部文字环节整个跳过。
     </p>
     <ol class="muted" style="margin:0 0 10px 18px;line-height:1.9">
-      <li><b>导出契约</b> → 整份给 codex（契约按项目体系走，两套不一样）</li>
+      <li><b>导出契约</b> → 把《生产材料契约》交给 Codex 编写 JSONL</li>
       <li>它产出的 <code>生产材料.jsonl</code> 放进项目的
           <code>00_生产材料/</code>，或者直接用右边选文件</li>
       <li><b>先预览验收</b>——导进去之后那些错就变成任务了</li>
@@ -2342,23 +2342,14 @@ function matRender(r, imported) {
 // 导出契约。**方向是「我告诉它要什么」，不是「我去猜它产了什么」** ——
 // 猜排版的代价已经付过：全角等号、分节、`---`，每一处猜错都是静默的。
 $('#matSpec').onclick = async () => {
-  // 没开项目时也要给对的那一份 —— **综合包里两套体系都能建项目**，
-  // 后端回落的是 NEW_SYSTEM（电影级），于是你在页面上选着「通用十二环节」
-  // 却导出一份电影级的契约：里面写着场景状态图和造型/服饰/载具/特效，
-  // codex 照它产一批这套体系用不上的东西，而且还占参考图名额。
-  // 单体系包里回落永远对（build_info.only() 就是那个包的体系），
-  // 所以这个坑只在综合包里出现。
   const r = await api.post('/api/material/spec',
                            {project_root: PROJ, save: !!PROJ,
-                            system: PROJ ? '' : defaultSystem(),
                             provider_sel: chainSel()});
   if (r.error) return alert(r.error);
   $('#matOut').innerHTML =
-    `<div class="alert"><b>契约已生成</b>（<b>${esc(r.system_label || '')}</b>）${
+    `<div class="alert"><b>生产材料契约已生成</b>${
       r.saved ? `，存到 <code>${esc(r.saved)}</code>` : '（没开项目，只显示不存盘）'}
       —— 把它整份给 codex，让它照着产。
-      <br><span class="muted">两套体系各一份，别拿另一套的去产 ——
-        通用十二环节没有场景状态图，也没有造型/服饰/载具/特效这几类资产。</span>
       <br><span class="muted">上限是按你当前配的首选那一家算的：出图 ${
         (r.limits || {}).image || '未知'} 张 / 出片 ${
         (r.limits || {}).video || '未知'} 张。换了服务商记得重新导一份。</span>
