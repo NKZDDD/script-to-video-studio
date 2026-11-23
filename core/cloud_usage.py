@@ -65,6 +65,14 @@ def begin():
              kind=ctx['kind'], source=ctx['source'], assignment_id=ctx.get('assignment_id', ''),
              key_id=ctx.get('key_id', ''), key_name=ctx.get('key_name', ''),
              task_id='', status='attempted', resumed=False, started_at=now, updated_at=now)
+    from . import cloud_config
+    try:
+        cloud_config.reserve_quota(ctx['owner'], e['event_id'])
+    except Exception as exc:
+        if getattr(exc, 'err_code', '') in ('auth_unavailable', 'quota_unavailable'):
+            # The reservation reply may have been lost. No upstream submission occurred.
+            persist(ctx['owner'], dict(e, status='failed', sequence=2))
+        raise
     ctx['event'] = e
     persist(ctx['owner'], e)
 
@@ -84,6 +92,9 @@ def tracked(fn):
         saved = (rec or {}).get('_usage_ref') or {}
         uid = assignment.get('owner')
         if not uid:
+            from . import cloud_config
+            if not rec and cloud_config.owner():
+                raise ApiError('旧任务缺少额度归属，请在当前账号重新建立任务再提交', kind=TASK_FATAL)
             meta = {k: v for k, v in meta.items() if k not in ('_usage', '_usage_kind')}
             return fn(pj, task, out, prov, rec, meta=meta, **kw)
         if saved.get('owner') and saved['owner'] != uid:
@@ -116,7 +127,11 @@ def tracked(fn):
         except Exception as exc:
             from . import submitted
             pending = submitted.load(pj.root, task['output'])
-            note('pending' if pending else ('unknown' if getattr(exc, 'err_code', '') == 'submit_uncertain' else 'failed'))
+            code = getattr(exc, 'err_code', '')
+            if pending or code in ('result_download_failed', 'result_invalid'):
+                note('pending')
+            else:
+                note('unknown' if code == 'submit_uncertain' else 'failed')
             raise
         finally:
             _current.reset(token)

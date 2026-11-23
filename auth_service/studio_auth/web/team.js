@@ -46,6 +46,7 @@ function usageCard(account, own, now) {
   const models = account.models.map(m => `<tr><td>${esc(m.model || '未记录模型')}</td><td>${m.kind==='video'?'视频':'图片'}</td>${columns.map(k => `<td>${m[k]}</td>`).join('')}<td>${m.execution_failed}</td></tr>`).join('');
   const period = account.usage_from ? `<p class="muted">可见用量自 ${esc(date(account.usage_from))} 起。</p>` : '';
   return `<article class="card usage-card"><div class="usage-title"><h3>${esc(account.username)}</h3><span class="badge ${state==='正常'?'':'bad'}">${state}</span>
+    <button data-quota="${esc(account.username)}">${own ? '我的额度' : '分配额度'}</button>
     ${!own && account.enabled ? `<button class="disable-child" data-disable="${esc(account.username)}">停用子账号</button>` : ''}</div>
     <dl>${labels.map((label,i)=>`<div><dt>${label}</dt><dd>${counts[i]}</dd></div>`).join('')}</dl>
     ${models ? `<p><strong>执行失败 ${executionFailures} 次</strong>，其中明确失败 ${counts[1]} 次，其余为执行报错后待核对或待取回的记录。</p>` : ''}

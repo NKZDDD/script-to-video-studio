@@ -57,6 +57,9 @@ def set_owner(name: str, body: Ownership, request: Request):
         new = target_name(body.owner) if body.owner else ''
         if new == old:
             return {'owner': new}
+        from .quota import owner_of, policy, write_policy
+        old_root = owner_of(db, child['id'])
+        db.execute('DELETE FROM quota_shares WHERE child=?', (child['id'],))
         if new:
             owner = ownership(db, new)
             if (owner['id'] == child['id'] or owner['owner'] or
@@ -69,6 +72,8 @@ def set_owner(name: str, body: Ownership, request: Request):
                        (child['id'], auth.now()))
         else:
             db.execute('DELETE FROM team_members WHERE child_id=?', (child['id'],))
+        for root in {old_root, owner_of(db, child['id']), child['id']}:
+            write_policy(db, policy(db, root))
         db.execute('INSERT INTO admin_audit(at,administrator,action,target) VALUES(?,?,?,?)',
                    (auth.now(), actor, 'set_team_owner', f'{name} {old} -> {new} history={bool(new and body.include_history)}'))
     return {'owner': new}

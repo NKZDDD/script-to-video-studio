@@ -36,6 +36,47 @@ def test_group_keys_do_not_fall_back_to_personal(cloud):
     assert not app._provider_api_key('chaomo',local,'image','gpt-image-2-Native')
 
 
+def test_quota_denial_stops_generation_and_resume_uses_original_attempt(cloud):
+    from core.studio_login import LoginRequired
+    from core.apiutil import ApiError
+    calls = []
+    class Manager:
+        quota_protocol = True
+        allowed = False
+        def reserve_quota(self, owner, event_id):
+            calls.append(event_id)
+            if not self.allowed:
+                raise LoginRequired('quota_exhausted', '额度已用完', 409)
+    manager = Manager()
+    root, _ = cloud
+    pj = Project(str(root/'project'))
+    task = dict(output='test.png', key='IMG')
+    meta = dict(provider='test', model='test', _usage=dict(owner='user-a', source='managed'))
+    C.install(manager, 'user-a', {})
+    try:
+        @U.tracked
+        def submit(pj, task, out, prov, rec, *, meta):
+            with submitted.tracking(pj.root, task['output'], **meta):
+                submitted.new_attempt()
+                calls.append('generation')
+                submitted.remember('provider-job')
+        with pytest.raises(ApiError, match='额度已用完'):
+            submit(pj, task, '', None, None, meta=meta)
+        assert len(calls) == 1 and not U.pending('user-a')
+        manager.allowed = True
+        submit(pj, task, '', None, None, meta=meta)
+        assert len(calls) == 3 and calls[-1] == 'generation'
+        assert U.pending('user-a')[0]['event_id'] == calls[1]
+        @U.tracked
+        def retrieve(*args, **kwargs):
+            return 'old result'
+        rec = submitted.load(pj.root, task['output'])
+        assert retrieve(pj, task, '', None, rec, meta=meta) == 'old result'
+        assert len(calls) == 3
+    finally:
+        C.clear(manager)
+
+
 def test_usage_attempt_retry_resume_and_account_binding(cloud):
     root,m=cloud
     pj=Project(str(root/'project'));task={'output':'out.mp4','key':'SEG01'}

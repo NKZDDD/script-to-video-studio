@@ -98,6 +98,20 @@ def owner():
         return _owner
 
 
+def reserve_quota(uid, event_id):
+    from .apiutil import ApiError, TASK_FATAL
+    from .studio_login import LoginRequired
+    with _lock:
+        manager = _manager
+        if manager is None or uid != _owner:
+            raise ApiError('账号已变化，请登录原账号后再提交', kind=TASK_FATAL)
+    if getattr(manager, 'quota_protocol', False):
+        try:
+            manager.reserve_quota(uid, event_id)
+        except LoginRequired as exc:
+            raise ApiError(str(exc), kind=TASK_FATAL, err_code=exc.code) from None
+
+
 def client_managed():
     from . import cloud_adapters, providers
     return cloud_adapters.required() or providers.status()['managed']

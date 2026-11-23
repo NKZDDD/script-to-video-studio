@@ -153,6 +153,8 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
             db.execute('INSERT INTO usage_reports VALUES(?,?,?,?,?) ON CONFLICT(user_id,event_id) '
                        'DO UPDATE SET sequence=excluded.sequence,payload=excluded.payload,received_at=excluded.received_at',
                        (uid, event.event_id, event.sequence, json.dumps(payload), auth.now()))
+            from .quota import reconcile
+            reconcile(db, uid, event.event_id)
     return {'ok': True, 'accepted': [e.event_id for e in body.events]}
 
 

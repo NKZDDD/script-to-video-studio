@@ -113,7 +113,7 @@ out = COLLECT(gui, cli, a.binaries, a.datas, name='Respect-Studio')
                "url": "https://login.respect.chat/downloads/" + output.name,
                "sha256": checksum, "bytes": output.stat().st_size,
                "build_sha256": build_hash, "mandatory": False,
-               "notes": "YQ（悦启）视频模型参考素材上限放开：目录未声明上限时不再锁 0 张参考图/视频/音频，目录明确声明的上限保持不变。新增首尾双 C 交接：c_then_a_b 模式下视频 handoff_refs 支持 OUT_C（定结尾空间），每段最多 1 个 IN_C + 1 个 OUT_C。保留配置、项目、Key 和已有产物。推荐更新，可跳过；内置服务商适配包 2026.11.21.1，无需升级服务端。"}
+               "notes": "配合账号服务 1.17.0 支持图片和视频共用生成次数，提交前确认账号额度，轮询和取回原任务沿用原次数。"}
     (build / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding="utf-8")
     output.with_suffix(".exe.sha256").write_text(checksum + "  " + output.name + "\n", encoding="ascii")
     print(json.dumps(release, ensure_ascii=False))

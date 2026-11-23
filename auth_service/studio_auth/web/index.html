@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Respect · 账号中心</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/admin/style.css?v=1.13.2"><link rel="stylesheet" href="/admin/releases.css?v=1.10.3"><link rel="stylesheet" href="/admin/storage.css?v=1.7.0"><link rel="stylesheet" href="/admin/provider-monitor.css?v=1.11.2"><link rel="stylesheet" href="/admin/team.css?v=1.16.0"><script src="/admin/team.js?v=1.16.1" defer></script><script src="/admin/app.js?v=1.16.0" defer></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Respect · 账号中心</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/admin/style.css?v=1.13.2"><link rel="stylesheet" href="/admin/releases.css?v=1.10.3"><link rel="stylesheet" href="/admin/storage.css?v=1.7.0"><link rel="stylesheet" href="/admin/provider-monitor.css?v=1.11.2"><link rel="stylesheet" href="/admin/team.css?v=1.16.0"><script src="/admin/team.js?v=1.17.0" defer></script><script src="/admin/app.js?v=1.17.0" defer></script></head>
 <body>
 <header><div class="brand"><span class="mark">R</span><div><strong>Respect</strong><small>账号中心</small></div></div><div id="identity" hidden><button id="open-tasks" hidden>任务中心</button><span id="admin-name"></span><button id="logout" class="quiet">退出登录</button></div></header>
 <main>
@@ -25,6 +25,14 @@
 <details id="log-archive" hidden><summary>永久日志归档</summary><form id="archive-query" class="toolbar"><label>日志类型<select name="source"><option value="">全部</option><option value="request_diagnostics">请求诊断</option><option value="client_reports">客户端报告</option><option value="provider_probe_results">服务商探测</option><option value="audit">账号审计</option><option value="admin_audit">管理操作</option></select></label><label>开始日期<input type="date" name="start"></label><label>结束日期<input type="date" name="end"></label><button>查询归档</button></form><p id="archive-state"></p><div id="archive-rows"></div><button id="archive-more" hidden>查看更多归档</button></details>
 </dialog>
 <script src="/admin/task-center.js" defer></script>
+<dialog id="quota-editor"><form id="quota-form"><div class="dialog-title"><h2 id="quota-title">生成次数额度</h2><button type="button" id="quota-close">关闭</button></div>
+<p id="quota-summary" aria-live="polite"></p><fieldset id="quota-fields" hidden>
+<label>调整方式<select name="action"><option value="set">设置额度</option><option value="add">追加次数</option></select></label>
+<label>额度周期<select name="mode"><option value="manual">手动追加</option><option value="daily">每日重置（北京时间零点）</option></select></label>
+<label><input name="unlimited" type="checkbox"> 不限额</label><label><span id="quota-label">总次数</span><input type="number" name="amount" min="0" max="1000000000" step="1" required></label>
+<p class="muted" id="quota-help"></p><button class="primary" id="quota-save">保存</button></fieldset>
+<p id="quota-error" role="alert"></p></form></dialog>
+<script src="/admin/quota.js?v=1.17.0" defer></script>
 <dialog id="owner-editor"><form id="owner-form"><div class="dialog-title"><h2 id="owner-title">子账号归属</h2><button type="button" id="owner-close">关闭</button></div><label>直属主账号<input name="owner" maxlength="64" placeholder="输入已开通的账号，留空可解除归属"></label><label class="owner-history"><input type="checkbox" name="history">同时授权查看绑定前的用量</label><p id="owner-error" role="alert"></p><button class="primary" id="owner-save">保存归属</button></form></dialog>
 <dialog id="editor"><div class="dialog-title"><h2 id="editor-title"></h2><button id="close" class="quiet" aria-label="关闭">关闭</button></div><form id="editor-form"><div id="fields"></div><p id="editor-error" role="alert"></p><div class="actions"><button type="button" id="cancel" class="quiet">取消</button><button id="save" class="primary">保存</button></div></form><div id="session-list" hidden></div></dialog>
 <link rel="stylesheet" href="/admin/model-statistics.css?v=2"><script src="/admin/model-statistics.js?v=2" data-endpoint="/admin/api/provider-model-stats" defer></script><script src="/admin/provisioning.js?v=1.16.1" defer></script>

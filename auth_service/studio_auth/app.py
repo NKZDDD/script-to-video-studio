@@ -149,6 +149,8 @@ def create_app(settings=None, *, clock=None):
     app.include_router(router)
     from .team import router as team_router
     app.include_router(team_router)
+    from .quota_api import router as quota_router
+    app.include_router(quota_router)
     from .task_center import router as tasks_router
     app.include_router(tasks_router)
     from .provisioning import router as provisioning_router
@@ -218,6 +220,14 @@ def create_app(settings=None, *, clock=None):
         if len(parts) != 2 or parts[0].lower() != "bearer" or not 40 <= len(parts[1]) <= 128:
             raise AuthError(401, "invalid_session", "请先登录")
         result = request.app.state.auth.verify(parts[1], body.device_id, request_application(request))
+        result['quota_protocol'] = 1
+        if request.headers.get('x-respect-quota') != '1':
+            from .quota import balance
+            auth = request.app.state.auth
+            with auth.store.connect() as db:
+                db.execute('BEGIN')
+                if balance(db, result['user']['id'], auth.now())['remaining'] is not None:
+                    raise AuthError(426, 'quota_client_required', '此账号已启用生成次数额度，请升级客户端后登录')
         observe(request, result, body.device_id)
         from .provisioning import configuration
         result['provider_config'] = configuration(request.app.state.auth, result['user']['id'])

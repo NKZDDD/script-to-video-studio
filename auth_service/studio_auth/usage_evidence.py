@@ -2,7 +2,7 @@
 import json
 
 
-def record(db, uid, event):
+def record(db, uid, event, *, backfill=False):
     production = event.get('production') or {}
     usage_id = production.get('usage_event_id')
     stage = production.get('stage')
@@ -24,6 +24,9 @@ def record(db, uid, event):
                   rejected=MAX(rejected,excluded.rejected),
                   awaiting_result=MAX(awaiting_result,excluded.awaiting_result)''',
                (uid, usage_id, rejected, accepted))
+    if not backfill:
+        from .quota import reconcile
+        reconcile(db, uid, usage_id)
 
 
 def initialize(db):
@@ -35,7 +38,7 @@ def initialize(db):
         for row in db.execute("""SELECT user_id,payload FROM request_diagnostics WHERE
                 source='client' AND kind='provider' AND outcome='error' AND user_id IS NOT NULL
                 AND json_extract(payload,'$.production.usage_event_id') != ''"""):
-            record(db, row['user_id'], json.loads(row['payload']))
+            record(db, row['user_id'], json.loads(row['payload']), backfill=True)
     db.execute("""CREATE VIEW IF NOT EXISTS reconciled_usage AS
         SELECT r.*, json_extract(r.payload,'$.status') AS reported_status,
             CASE WHEN e.event_id IS NULL OR json_extract(r.payload,'$.status') IN ('completed','failed')

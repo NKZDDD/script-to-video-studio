@@ -38,6 +38,7 @@ class LoginManager:
         self.network_lock = threading.RLock()
         self.generation = 0
         self.tokens = None
+        self.quota_protocol = False
         self.user = None
         self.local_session = ""
         self.checked_until = 0
@@ -62,8 +63,8 @@ class LoginManager:
         return value
 
     def _post(self, action, body, access=None):
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        if action in ("login", "verify", "refresh", "storage/sign", "adapters"):
+        headers = {"Content-Type": "application/json", "Accept": "application/json", "X-Respect-Quota": "1"}
+        if action in ("login", "verify", "refresh", "storage/sign", "adapters", "quota/reserve"):
             from . import updates
             # Re-use the verified identity for this request only, not persisted credentials.
             headers.update(updates.MANAGER.require_allowed())
@@ -100,7 +101,7 @@ class LoginManager:
                 code, message = "auth_service_error", f"登录服务返回 HTTP {exc.code}，请稍后重试"
             if code == "https_required":
                 message = "登录服务的 HTTPS 代理配置不完整，请联系管理员检查 X-Forwarded-Proto"
-            raise LoginRequired(code, message, exc.code if action in ('client-reports', 'diagnostics') or exc.code in (401, 403, 426, 429) else 503) from None
+            raise LoginRequired(code, message, exc.code if action in ('client-reports', 'diagnostics', 'quota/reserve') or exc.code in (401, 403, 426, 429) else 503) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, HTTPException) as exc:
             error = exc
             raise LoginRequired("auth_unavailable", "无法连接登录服务，请检查网络后重试；已有任务不会重新提交", 503) from None
@@ -233,6 +234,7 @@ class LoginManager:
             with self.lock:
                 self._current(generation)
                 self.user = user
+                self.quota_protocol = data.get('quota_protocol') == 1
                 self.checked_until = time.monotonic() + 60
                 self.last_error, self.retry_at = None, 0
             if user.get('id'):
@@ -242,6 +244,14 @@ class LoginManager:
                 provider_monitor.start(self)
 
     def storage_ticket(self, body, owner):
+        return self._account_request('storage/sign', body, owner)
+
+    def reserve_quota(self, owner, event_id):
+        result = self._account_request('quota/reserve', {'event_id': event_id}, owner)
+        if result.get('reserved') is not True or result.get('event_id') != event_id:
+            raise LoginRequired('quota_unavailable', '服务端未确认生成额度，任务尚未提交', 503)
+
+    def _account_request(self, action, body, owner):
         for attempt in range(2):
             with self.lock:
                 if not self.tokens or not self.user or self.user.get('id') != owner:
@@ -250,7 +260,7 @@ class LoginManager:
                 token = self.tokens['access_token']
                 request = dict(body, device_id=self.device_id())
             try:
-                result = self._post('storage/sign', request, token)
+                result = self._post(action, request, token)
                 with self.lock:
                     self._current(generation)
                 return result
