@@ -335,3 +335,5 @@ class AuthService:
             prune_monitors(db, now)
             from .client_reports import prune as prune_reports
             prune_reports(db, now)
+            from .relay_api import prune as prune_relay
+            prune_relay(self, db)

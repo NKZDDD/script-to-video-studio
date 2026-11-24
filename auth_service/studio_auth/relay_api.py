@@ -1,0 +1,493 @@
+"""Authenticated provider relay. Job IDs are usage event IDs; polling never submits."""
+
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Request
+from pydantic import Field
+
+from . import quota
+from .adapters import _active
+from .admin import Body
+from .provider_routes import approved, enabled, runtime, update_route
+from .releases import require_client
+from .service import AuthError, request_application
+
+router = APIRouter()
+router.post("/admin/api/adapters/route")(update_route)
+CHUNK = 512 * 1024
+MAX_BYTES = 160 * 1024 * 1024
+SLOTS = threading.BoundedSemaphore(4)
+CATALOG_SLOTS = threading.BoundedSemaphore(3)
+WORKER = Path(__file__).with_name("relay_worker.py")
+MAX_AGE = 7 * 86400
+Identifier = Annotated[
+    str,
+    Field(pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"),
+]
+
+
+class Identity(Body):
+    device_id: str = Field(min_length=16, max_length=128)
+
+
+class Key(Identity):
+    provider: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    key_id: Identifier
+    revision: Identifier
+    field: Literal["api_key", "image_1k_api_key", "image_4k_api_key", "video_api_key"]
+
+
+class Start(Key):
+    job: Identifier
+    kind: Literal["image", "video"]
+    model: str = Field(min_length=1, max_length=200)
+    checksum: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class Job(Identity):
+    job: Identifier
+
+
+class Part(Job):
+    offset: int = Field(ge=0, le=MAX_BYTES)
+    data: str = Field(min_length=1, max_length=4 * ((CHUNK + 2) // 3))
+
+
+class Read(Job):
+    offset: int = Field(ge=0)
+
+
+def identity(body, request):
+    require_client(request)
+    auth = request.app.state.auth
+    app = request_application(request)
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not 40 <= len(token) <= 128:
+        raise AuthError(401, "invalid_session", "请重新登录")
+    return auth, app, auth.verify(token, body.device_id, app)["user"]["id"]
+
+
+def grant(db, app, uid, pid, kid, rev, field):
+    if pid not in enabled(db, app):
+        raise AuthError(409, "route_changed", "此服务商的线路已改变，请刷新后台配置")
+    row = db.execute(
+        "SELECT k.* FROM key_library k JOIN user_keys a ON a.key_id=k.id "
+        "WHERE a.user_id=? AND k.id=? AND k.provider=? AND k.enabled=1 AND k.revision=?",
+        (uid, str(kid), pid, str(rev)),
+    ).fetchone()
+    if not row:
+        raise AuthError(403, "assignment_changed", "此服务商的授权已改变，请刷新后台配置")
+    cfg = json.loads(row["config"])
+    bundle = _active(db)
+    if not cfg.get(field) or not bundle or not approved(bundle, pid):
+        raise AuthError(409, "relay_unavailable", "服务器转发适配器或账号授权尚未就绪")
+    entry = next(p for p in bundle["providers"] if p["id"] == pid)
+    return {"entry": entry, "base": cfg.get("base_url", ""), "credential": cfg[field]}, cfg.get(
+        "models", []
+    )
+
+
+def directory(auth):
+    root = Path(auth.settings.database).parent / "relay-jobs"
+    root.mkdir(mode=0o700, exist_ok=True)
+    return root
+
+
+def owned(db, uid, app, job):
+    row = db.execute(
+        "SELECT * FROM relay_jobs WHERE id=? AND owner=? AND application=?",
+        (str(job), uid, app),
+    ).fetchone()
+    if not row:
+        raise AuthError(404, "relay_job_missing", "找不到该账号的原转发任务")
+    return row
+
+
+def launch(spec, folder):
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG")
+    }
+    env["PYTHONIOENCODING"] = "utf-8"
+    # -I ignores PYTHON* env, so use explicit UTF-8 for stdin as well.
+    subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(WORKER), str(runtime())],
+        input=json.dumps(spec).encode(),
+        cwd=folder,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=45 if spec["kind"] == "catalog" else 3600,
+        check=True,
+    )
+    reply = folder / "reply.json"
+    if reply.stat().st_size > 3 * 1024 * 1024:
+        raise ValueError("relay reply too large")
+    return json.loads(reply.read_text("utf-8"))
+
+
+@router.post("/api/v1/auth/relay/catalog")
+def catalog(body: Key, request: Request):
+    auth, app, uid = identity(body, request)
+    auth.rate([("relay_catalog:" + uid, 240)])
+    with auth.store.connect() as db:
+        spec, models = grant(db, app, uid, body.provider, body.key_id, body.revision, body.field)
+    if not CATALOG_SLOTS.acquire(blocking=False):
+        raise AuthError(429, "relay_busy", "模型目录查询繁忙，请稍后刷新")
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            reply = launch(dict(spec, kind="catalog"), Path(folder))
+        if "rows" not in reply:
+            raise ValueError()
+        return {
+            "rows": [r for r in reply["rows"] if not models or r["id"] in models],
+            "strict": reply.get("strict", False),
+        }
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise AuthError(502, "relay_catalog", "服务器读取服务商模型目录失败") from None
+    finally:
+        CATALOG_SLOTS.release()
+
+
+def prune(auth, db):
+    cutoff = auth.now() - MAX_AGE
+    for row in db.execute(
+        "SELECT id FROM relay_jobs WHERE (updated<? AND state!='running') "
+        "OR (state='upload' AND updated<?) LIMIT 64",
+        (cutoff, auth.now() - 3600),
+    ).fetchall():
+        shutil.rmtree(directory(auth) / row["id"], ignore_errors=True)
+        db.execute("DELETE FROM relay_jobs WHERE id=?", (row["id"],))
+    db.execute(
+        "UPDATE relay_jobs SET state='unknown' WHERE state='running' AND updated<?",
+        (auth.now() - 3700,),
+    )
+
+
+@router.post("/api/v1/auth/relay/open")
+def start(body: Start, request: Request):
+    auth, app, uid = identity(body, request)
+    jid = str(body.job)
+    with auth.store.connect(write=True) as db:
+        prune(auth, db)
+        old = db.execute("SELECT * FROM relay_jobs WHERE id=?", (jid,)).fetchone()
+        key = (
+            uid,
+            app,
+            body.provider,
+            str(body.key_id),
+            str(body.revision),
+            body.field,
+            body.model,
+            body.kind,
+        )
+        if old:
+            if (
+                tuple(
+                    old[k]
+                    for k in (
+                        "owner",
+                        "application",
+                        "provider",
+                        "key_id",
+                        "revision",
+                        "field",
+                        "model",
+                        "kind",
+                    )
+                )
+                != key
+                or old["checksum"] != body.checksum
+            ):
+                raise AuthError(409, "relay_conflict", "任务编号与之前的请求不匹配")
+            return {"state": old["state"]}
+        _, models = grant(db, app, uid, body.provider, body.key_id, body.revision, body.field)
+        if (
+            models
+            and body.model not in models
+            or body.field.startswith("image_")
+            and body.kind != "image"
+            or body.field == "video_api_key"
+            and body.kind != "video"
+        ):
+            raise AuthError(403, "model_forbidden", "此 Key 未授权该模型或任务类型")
+        active = db.execute(
+            "SELECT COUNT(*) FROM relay_jobs WHERE owner=? AND state IN ('upload','running')",
+            (uid,),
+        ).fetchone()[0]
+        if active >= 64:
+            raise AuthError(429, "relay_busy", "账号的转发任务较多，请稍后再试")
+        db.execute(
+            "INSERT INTO relay_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (jid, *key, "upload", body.checksum, auth.now()),
+        )
+        (directory(auth) / jid).mkdir(mode=0o700, exist_ok=True)
+    return {"state": "upload"}
+
+
+@router.post("/api/v1/auth/relay/part")
+def part(body: Part, request: Request):
+    auth, app, uid = identity(body, request)
+    try:
+        block = base64.b64decode(body.data, validate=True)
+    except (ValueError, binascii.Error):
+        raise AuthError(422, "invalid_part", "文件分块无效") from None
+    if len(block) > CHUNK or body.offset + len(block) > MAX_BYTES:
+        raise AuthError(413, "large_task", "转发任务素材过大")
+    with auth.store.connect(write=True) as db:
+        row = owned(db, uid, app, body.job)
+        if row["state"] != "upload":
+            raise AuthError(409, "already_submitted", "该任务已提交")
+        file = directory(auth) / str(body.job) / "payload"
+        with file.open("a+b") as stream:
+            size = stream.tell()
+            if size == body.offset:
+                stream.write(block)
+            else:
+                stream.seek(body.offset)
+                if size < body.offset or stream.read(len(block)) != block:
+                    raise AuthError(409, "invalid_offset", "文件分块顺序不匹配")
+        db.execute("UPDATE relay_jobs SET updated=? WHERE id=?", (auth.now(), str(body.job)))
+    return {"ok": True}
+
+
+def validate_task(task, row, storage):
+    keys = {"prompt", "refs", "model", "extra"} | (
+        {"size", "n"} if row["kind"] == "image" else {"duration", "ratio", "resolution"}
+    )
+    if (
+        not isinstance(task, dict)
+        or set(task) - keys
+        or not isinstance(task.get("prompt"), str)
+        or task.get("model") != row["model"]
+    ):
+        raise ValueError()
+    if (
+        not re.fullmatch(r"[\w .:@()/+-]{1,200}", row["model"])
+        or ".." in row["model"]
+        or row["model"].startswith("/")
+        or "://" in row["model"]
+    ):
+        raise ValueError()
+    if (
+        task.get("n", 1) != 1
+        or not isinstance(task.get("refs", []), list)
+        or not isinstance(task.get("extra", {}), dict)
+    ):
+        raise ValueError()
+    prefix = (
+        storage.get("public_base_url", "").rstrip("/") + "/" + storage.get("prefix", "").strip("/") + "/"
+    )
+
+    def asset(v):
+        if not isinstance(v, str):
+            raise TypeError()
+        if re.fullmatch(r"data:image/(?:png|jpeg|webp|gif|avif);base64,[a-zA-Z0-9+/=]+", v):
+            return
+        if (
+            not storage.get("available")
+            or not v.startswith(prefix)
+            or urlsplit(v).query
+            or "%" in v
+            or "\\" in v
+            or ".." in v
+        ):
+            raise ValueError()
+
+    for ref in task.get("refs", []):
+        asset(ref)
+
+    def safe(v):
+        if isinstance(v, list):
+            for x in v:
+                safe(x)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                if not re.fullmatch(r"[A-Za-z][a-zA-Z0-9_]{0,64}", k):
+                    raise ValueError()
+                safe(x)
+        elif isinstance(v, str):
+            if v.startswith(("https://", "data:")):
+                asset(v)
+            elif len(v) > 4000 or any(x in v for x in ("/", "\\", "://", "..", "\x00")):
+                raise ValueError()
+        elif v is not None and not isinstance(v, (int, float, bool)):
+            raise ValueError()
+
+    for k in keys - {"refs", "prompt", "model"}:
+        if k in task:
+            safe(task[k])
+    for k in (
+        "audio_refs",
+        "video_refs",
+        "reference_audios",
+        "reference_videos",
+        "videos",
+        "audios",
+        "first_image_url",
+        "last_image_url",
+        "start_frame",
+        "end_frame",
+        "mask",
+        "feedbackurl",
+    ):
+        value = task.get("extra", {}).get(k)
+        if value:
+            for item in value if isinstance(value, list) else [value]:
+                asset(item)
+    if row["field"] == "image_1k_api_key" and any(
+        str(v).upper() in ("2K", "4K", "8K")
+        for v in (task.get("extra", {}).get("resolution", ""), task.get("size", ""))
+    ):
+        raise ValueError()
+
+
+def run_job(auth, jid, spec, folder):
+    state = "unknown"
+    try:
+        reply = launch(spec, folder)
+        if reply.get("state") in ("ready", "failed"):
+            state = reply["state"]
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        try:
+            with auth.store.connect(write=True) as db:
+                db.execute(
+                    "UPDATE relay_jobs SET state=?,updated=? WHERE id=?",
+                    (state, auth.now(), jid),
+                )
+            (folder / "payload").unlink(missing_ok=True)
+            for ref in folder.glob("ref-*"):
+                ref.unlink(missing_ok=True)
+        finally:
+            SLOTS.release()
+
+
+@router.post("/api/v1/auth/relay/submit")
+def submit(body: Job, request: Request):
+    auth, app, uid = identity(body, request)
+    from .storage import configuration
+
+    storage = configuration(auth, uid)
+    jid = str(body.job)
+    folder = directory(auth) / jid
+    # Validate the large file outside the SQLite writer transaction. Chunks
+    # are append-only. Verify the length again before sealing it for execution.
+    with auth.store.connect() as db:
+        row = owned(db, uid, app, jid)
+        if row["state"] != "upload":
+            return {"state": row["state"]}
+    if not SLOTS.acquire(blocking=False):
+        raise AuthError(429, "relay_busy", "服务器转发正在排队")
+    taken = True
+    try:
+        payload = folder / "payload"
+        try:
+            raw = payload.read_bytes()
+            size = len(raw)
+            if hashlib.sha256(raw).hexdigest() != row["checksum"]:
+                raise ValueError()
+            validate_task(json.loads(raw), row, storage)
+            del raw
+        except (ValueError, TypeError, OSError, RecursionError):
+            with auth.store.connect() as db:
+                row = owned(db, uid, app, jid)
+                if row["state"] != "upload":
+                    return {"state": row["state"]}
+            raise AuthError(
+                422, "relay_payload", "转发任务参数或参考素材不完整，请检查素材来源"
+            ) from None
+        with auth.store.connect(write=True) as db:
+            row = owned(db, uid, app, jid)
+            if row["state"] != "upload":
+                return {"state": row["state"]}
+            spec, _ = grant(
+                db,
+                app,
+                uid,
+                row["provider"],
+                row["key_id"],
+                row["revision"],
+                row["field"],
+            )
+            if (
+                row["provider"] == "hvtald"
+                and db.execute(
+                    "SELECT 1 FROM relay_jobs WHERE key_id=? AND state='running'",
+                    (row["key_id"],),
+                ).fetchone()
+            ):
+                raise AuthError(429, "relay_busy", "该服务商账号正在生成，请稍候")
+            if payload.stat().st_size != size:
+                raise AuthError(409, "invalid_offset", "校验期间任务内容发生变化，请重新检查素材")
+            quota.reserve(db, uid, app, jid, auth.now())
+            db.execute(
+                "UPDATE relay_jobs SET state='running',updated=? WHERE id=?",
+                (auth.now(), jid),
+            )
+        threading.Thread(
+            target=run_job,
+            args=(auth, jid, dict(spec, kind=row["kind"]), folder),
+            daemon=True,
+        ).start()
+        taken = False
+        return {"state": "running"}
+    finally:
+        if taken:
+            SLOTS.release()
+
+
+@router.post("/api/v1/auth/relay/status")
+def status(body: Job, request: Request):
+    auth, app, uid = identity(body, request)
+    with auth.store.connect() as db:
+        row = owned(db, uid, app, body.job)
+    state = row["state"]
+    if state in ("running", "unknown"):
+        result = directory(auth) / str(body.job) / "reply.json"
+        if result.is_file():
+            # The worker commits this file atomically, even if the API restarted.
+            try:
+                finished = json.loads(result.read_text("utf-8")).get("state")
+            except (OSError, ValueError):
+                finished = None
+            if finished in ("ready", "failed"):
+                with auth.store.connect(write=True) as db:
+                    db.execute(
+                        "UPDATE relay_jobs SET state=?,updated=? WHERE id=? AND state IN ('running','unknown')",
+                        (finished, auth.now(), str(body.job)),
+                    )
+                state = finished
+    if state == "running" and row["updated"] < auth.now() - 3700:
+        state = "unknown"
+    return {"state": state}
+
+
+@router.post("/api/v1/auth/relay/read")
+def read(body: Read, request: Request):
+    auth, app, uid = identity(body, request)
+    with auth.store.connect() as db:
+        row = owned(db, uid, app, body.job)
+    if row["state"] != "ready":
+        raise AuthError(409, "relay_not_ready", "原任务尚无可下载的结果")
+    file = directory(auth) / str(body.job) / ("result.png" if row["kind"] == "image" else "result.mp4")
+    with file.open("rb") as stream:
+        total = os.fstat(stream.fileno()).st_size
+        stream.seek(body.offset)
+        block = stream.read(CHUNK)
+    return {"data": base64.b64encode(block).decode(), "total": total}

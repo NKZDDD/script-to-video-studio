@@ -1,6 +1,8 @@
 fastapi==0.143.1
 certifi==2026.2.25
 boto3==1.42.77
+requests>=2.32,<3
+Pillow>=10
 uvicorn==0.54.0
 argon2-cffi==25.1.0
 # Runtime dependency snapshot verified for this release.

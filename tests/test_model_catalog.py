@@ -160,10 +160,24 @@ class ModelCatalogTests(unittest.TestCase):
         这里再钉一遍：只有模型字段能进。
         """
         import inspect
-        src = inspect.getsource(MC.fetch)
-        # fetch 只挑白名单字段进 item，别把整行响应塞进去
+        src = inspect.getsource(MC.fetch_direct)
+        # 客户端和转发服务共用此入口过滤上游返回值。
         self.assertIn("item = {'id': mid}", src)
         self.assertNotIn("item = row", src)
+
+    def test_relay_catalog_uses_each_assigned_key_once(self):
+        from unittest.mock import patch
+        from core import provider_relay
+        first = 'respect-relay-v1|owner|a|rev|api_key'
+        second = 'respect-relay-v1|owner|b|rev|image_4k_api_key'
+        def request(owner, action, params):
+            self.assertEqual((owner, action), ('owner', 'catalog'))
+            return {'rows': [{'id': params['key_id']}]}
+        with patch.object(provider_relay.relay_transport, 'call', side_effect=request) as send:
+            result = MC.fetch('cangyuan', {'api_key': first, 'image_1k_api_key': first,
+                                          'image_4k_api_key': second})
+        self.assertEqual(result['models'], ['a', 'b'])
+        self.assertEqual(send.call_count, 2)
 
 
 if __name__ == "__main__":

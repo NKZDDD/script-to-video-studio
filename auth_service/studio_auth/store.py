@@ -138,6 +138,8 @@ class Store:
                 raise RuntimeError("Database is newer than this program; refusing to start")
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            from .provider_routes import SCHEMA as ROUTE_SCHEMA
+            db.executescript(ROUTE_SCHEMA)
             from .quota import SCHEMA as QUOTA_SCHEMA
             db.executescript(QUOTA_SCHEMA)
             from .diagnostics import SCHEMA as DIAGNOSTIC_SCHEMA

@@ -8,7 +8,7 @@ import re
 
 from . import build_info, paths
 
-VERSION = "2026.11.23.1"
+VERSION = "2026.11.24.1"
 MANIFEST = "studio-build.json"
 
 

@@ -824,8 +824,12 @@ def _deliver(pj: Project, task: dict, out: str, prov, rec: Optional[dict], *, me
             if rec:
                 log(f"这一段上次已提交任务 {rec['task_id']}（{rec.get('submitted_at', '')}），"
                     f"结果还没取回 —— 继续查询这个任务，不重新提交")
-                got = prov.resume(rec, out, log=log, cancel=cancel,
-                                  poll_interval=interval, poll_timeout=timeout)
+                if rec.get('resume', {}).get('relay_job'):
+                    from .provider_relay import retrieve
+                    got = retrieve(rec['resume']['owner'], rec['task_id'], out, cancel, interval, timeout, log)
+                else:
+                    got = prov.resume(rec, out, log=log, cancel=cancel,
+                                      poll_interval=interval, poll_timeout=timeout)
             else:
                 got = run()
             if not probe.have_output(out):

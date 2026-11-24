@@ -1,3 +1,8 @@
 #adapter-manager small,#adapter-manager details p{overflow-wrap:anywhere}
 #adapter-manager [role=tablist]{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 12px}
 #adapter-manager section[hidden]{display:none}
+#adapter-manager .route-list{overflow-x:auto}
+#adapter-manager .route-list table{width:100%;border-collapse:collapse}
+#adapter-manager .route-list :is(td,th){padding:10px 6px;text-align:left}
+#adapter-manager .route-list small{display:block;color:#626879;font-weight:normal}
+#adapter-manager .route-list select{min-width:8em;max-width:100%}

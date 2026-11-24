@@ -59,6 +59,15 @@ def identity(pid, pc):
 
 
 def fetch(pid, pc):
+    """Read the model metadata through the selected provider route."""
+    from . import provider_relay
+    routed = [v for k, v in pc.items() if k.endswith('api_key') and provider_relay.route(v)]
+    if routed:
+        return provider_relay.catalogs(pid, routed)
+    return fetch_direct(pid, pc)
+
+
+def fetch_direct(pid, pc):
     """仅 GET 模型端点；不跟随跨站跳转、不返回含凭据的原始错误。"""
     if pid in ('hvtald', 'xmd'):
         return {'ok': False, 'msg': '该服务商使用固定模型，没有模型清单接口'}

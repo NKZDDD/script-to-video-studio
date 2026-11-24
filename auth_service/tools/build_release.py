@@ -1,5 +1,6 @@
 """Create an allowlisted deployment zip, never package databases or local secrets."""
 import argparse
+import ast
 import hashlib
 from pathlib import Path
 import zipfile
@@ -27,6 +28,7 @@ TOP.add("LOGIN-DIAGNOSTICS-UPGRADE.md")
 TOP.add("APPLICATION-ACCESS-UPGRADE.md")
 TOP.add("USAGE-FAILURES-UPGRADE.md")
 TOP.add("QUOTA-UPGRADE.md")
+TOP.add("PROVIDER-RELAY-UPGRADE.md")
 TREES = {"studio_auth", "deploy", "examples", "tests", "tools"}
 SUFFIXES = {".py", ".sh", ".service", ".timer", ".conf", ".html", ".css", ".js"}
 
@@ -41,6 +43,31 @@ def build(destination):
             files.append((relative.as_posix(), path.read_bytes()))
         elif relative.parts[0] in TREES and path.suffix in SUFFIXES and "__pycache__" not in relative.parts:
             files.append((relative.as_posix(), path.read_bytes()))
+    # Server relay imports only operator-installed implementations. Local config,
+    # managed Key caches and client databases never belong to the runtime.
+    core = ROOT / 'relay_runtime/core'
+    if not core.is_dir():
+        core = ROOT.parent / 'core'
+    helpers = ('apiutil.py', 'reference_images.py', 'accounts.py',
+               'model_catalog.py', 'store.py', 'local_timing.py')
+    runtime_files = [core / name for name in helpers]
+    registry = core / 'providers/__init__.py'
+    if registry.exists():
+        tree = ast.parse(registry.read_text('utf-8-sig'))
+        names = next(
+            ast.literal_eval(node.value) for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == '_BUILTIN_ORDER' for t in node.targets)
+        )
+        runtime_files.extend(core / 'providers' / (name + '.py') for name in ['base', *names])
+    else:
+        # Rebuilding an extracted deployment uses the operator's original manifest.
+        for entry in (ROOT / 'SHA256SUMS').read_text('utf-8').splitlines():
+            _, _, name = entry.partition('  relay_runtime/core/providers/')
+            if name.endswith('.py') and name[:-3].isidentifier():
+                runtime_files.append(core / 'providers' / name)
+    for path in runtime_files:
+        files.append(('relay_runtime/core/' + path.relative_to(core).as_posix(), path.read_bytes()))
     manifest = "".join(hashlib.sha256(data).hexdigest()+"  "+name+"\n" for name, data in files)
     with zipfile.ZipFile(destination, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in files:

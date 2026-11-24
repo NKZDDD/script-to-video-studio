@@ -78,6 +78,8 @@ class Guard:
             limit = 262144
         if scope['path'] == '/api/v1/auth/batch-tasks':
             limit = 9 * 1024 * 1024
+        if scope['path'] == '/api/v1/auth/relay/part':
+            limit = 2 * 1024 * 1024
         chunks, length = [], 0
         while True:
             message = await receive()
@@ -167,6 +169,8 @@ def create_app(settings=None, *, clock=None):
     app.include_router(storage_router)
     from .adapters import router as adapters_router
     app.include_router(adapters_router)
+    from .relay_api import router as relay_router
+    app.include_router(relay_router)
     from .provider_monitor import router as monitor_router
     app.include_router(monitor_router)
     from .model_statistics_api import router as model_statistics_router
@@ -230,11 +234,16 @@ def create_app(settings=None, *, clock=None):
                     raise AuthError(426, 'quota_client_required', '此账号已启用生成次数额度，请升级客户端后登录')
         observe(request, result, body.device_id)
         from .provisioning import configuration
-        result['provider_config'] = configuration(request.app.state.auth, result['user']['id'])
+        from .provider_routes import enabled, client_configuration
+        uid = result['user']['id']
+        with request.app.state.auth.store.connect() as db:
+            routed = enabled(db, request_application(request))
+        supported = request.headers.get('x-respect-relay') == '1'
+        result['provider_config'] = client_configuration(configuration(request.app.state.auth, uid), routed, uid, supported)
         from .storage import configuration as storage_configuration
         result['storage_config'] = storage_configuration(request.app.state.auth, result['user']['id'])
         from .adapters import configuration as adapter_configuration
-        result['adapter_config'] = adapter_configuration(request.app.state.auth, result['user']['id'])
+        result['adapter_config'] = adapter_configuration(request.app.state.auth, uid, routed if not supported else ())
         return result
 
     @app.post("/api/v1/auth/refresh")
