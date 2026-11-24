@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import quota
+from . import quota, relay_diagnostics
 from .adapters import _active
 from .admin import Body
 from .provider_routes import approved, enabled, runtime, update_route
@@ -116,7 +117,7 @@ def owned(db, uid, app, job):
     return row
 
 
-def launch(spec, folder):
+def launch(spec, folder, on_progress=None):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -124,16 +125,35 @@ def launch(spec, folder):
     }
     env["PYTHONIOENCODING"] = "utf-8"
     # -I ignores PYTHON* env, so use explicit UTF-8 for stdin as well.
-    subprocess.run(
+    limit = 45 if spec["kind"] == "catalog" else 3600
+    with subprocess.Popen(
         [sys.executable, "-I", "-X", "utf8", str(WORKER), str(runtime())],
-        input=json.dumps(spec).encode(),
+        stdin=subprocess.PIPE,
         cwd=folder,
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        timeout=45 if spec["kind"] == "catalog" else 3600,
-        check=True,
-    )
+    ) as worker:
+        deadline = time.monotonic() + limit
+        try:
+            worker.stdin.write(json.dumps(spec).encode())
+            worker.stdin.close()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(worker.args, limit)
+                try:
+                    code = worker.wait(timeout=min(5, remaining) if on_progress else remaining)
+                    break
+                except subprocess.TimeoutExpired:
+                    if on_progress:
+                        on_progress()
+            if code:
+                raise subprocess.CalledProcessError(code, worker.args)
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait()
     reply = folder / "reply.json"
     if reply.stat().st_size > 3 * 1024 * 1024:
         raise ValueError("relay reply too large")
@@ -170,7 +190,10 @@ def prune(auth, db):
         "OR (state='upload' AND updated<?) LIMIT 64",
         (cutoff, auth.now() - 3600),
     ).fetchall():
-        shutil.rmtree(directory(auth) / row["id"], ignore_errors=True)
+        folder = directory(auth) / row["id"]
+        if not relay_diagnostics.collect(db, row["id"], folder, auth.now()):
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
         db.execute("DELETE FROM relay_jobs WHERE id=?", (row["id"],))
     db.execute(
         "UPDATE relay_jobs SET state='unknown' WHERE state='running' AND updated<?",
@@ -359,7 +382,7 @@ def validate_task(task, row, storage):
 def run_job(auth, jid, spec, folder):
     state = "unknown"
     try:
-        reply = launch(spec, folder)
+        reply = launch(spec, folder, lambda: relay_diagnostics.flush(auth, jid, folder))
         if reply.get("state") in ("ready", "failed"):
             state = reply["state"]
     except (ValueError, OSError, subprocess.SubprocessError):
@@ -371,6 +394,7 @@ def run_job(auth, jid, spec, folder):
                     "UPDATE relay_jobs SET state=?,updated=? WHERE id=?",
                     (state, auth.now(), jid),
                 )
+            relay_diagnostics.flush(auth, jid, folder)
             (folder / "payload").unlink(missing_ok=True)
             for ref in folder.glob("ref-*"):
                 ref.unlink(missing_ok=True)
@@ -458,6 +482,7 @@ def status(body: Job, request: Request):
     with auth.store.connect() as db:
         row = owned(db, uid, app, body.job)
     state = row["state"]
+    relay_diagnostics.flush(auth, str(body.job), directory(auth) / str(body.job))
     if state in ("running", "unknown"):
         result = directory(auth) / str(body.job) / "reply.json"
         if result.is_file():

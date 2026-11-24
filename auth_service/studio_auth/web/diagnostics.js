@@ -2,15 +2,15 @@
 (() => {
  const dialog=document.createElement('dialog');dialog.id='request-diagnostics';
  dialog.innerHTML=`<div class="dialog-title"><h2 id="diagnostics-title">请求诊断</h2><button id="diagnostics-close">关闭</button></div>
- <p class="help">服务端记录表示请求已到达登录服务；客户端记录由升级后的 Studio / 批量版上报，断网期间暂存，恢复登录后补报。生产请求直接发往服务商，旧客户端未上报的历史错误不会自动补全。</p>
+ <p class="help">输入客户端日志中的转发任务编号，可查看服务器向服务商上传参考图、提交生成、查询和下载的记录。按适配器实际执行的阶段显示。直连任务可查看客户端上报。</p>
  <form id="diagnostics-filter" class="toolbar">
- <label>来源<select name="source"><option value="">全部</option><option value="server">服务端收到</option><option value="client">客户端上报</option></select></label>
+ <label>来源<select name="source"><option value="">全部</option><option value="server">服务端收到</option><option value="relay">服务器转发到上游</option><option value="client">客户端上报</option></select></label>
  <label>类型<select name="kind"><option value="">全部</option><option value="auth">登录服务</option><option value="llm">LLM 调用</option><option value="provider">生产任务</option><option value="local">本地操作</option></select></label>
  <label>结果<select name="outcome"><option value="">全部</option><option value="error">异常（含待确认）</option><option value="success">成功</option></select></label>
  <label>收到时间<select name="hours"><option value="24">24 小时内</option><option value="168">7 天内</option><option value="720">30 天内</option></select></label>
  <label>登录请求编号<input name="request_id" maxlength="36" placeholder="登录服务 UUID"></label>
  <label>服务商请求编号<input name="upstream_request_id" maxlength="128" placeholder="截图中的 request id"></label>
- <label>用量记录编号<input name="usage_event_id" maxlength="36" placeholder="用量 CSV 的 event_id"></label><button>查询 / 刷新</button></form>
+ <label>转发任务 / 用量编号<input name="usage_event_id" maxlength="36" placeholder="客户端任务编号或用量 event_id"></label><button>查询 / 刷新</button></form>
  <p id="diagnostics-message" role="status"></p><div class="table-wrap"><table><thead><tr><th>发生 / 收到时间</th><th>来源 / 操作</th><th>耗时 / 结果</th><th>错误类型</th><th>设备 / 版本 / 目标</th><th>请求编号</th></tr></thead><tbody id="diagnostics-rows"></tbody></table></div>
  <div class="pager"><span id="diagnostics-count"></span><button id="diagnostics-prev">上一页</button><button id="diagnostics-next">下一页</button><button id="diagnostics-export">导出当前页 JSON</button></div>
  <p class="help">登录请求可用相同编号对照客户端总耗时和服务端处理耗时；差值还包含代理、传输及客户端处理，不能据此单独认定哪方网络故障。LLM、生产任务耗时包含等待、轮询和重试，并非单次 HTTP 耗时。本地操作耗时包含磁盘读写，不代表网络耗时。</p>
@@ -48,6 +48,9 @@
    return failure+'<details><summary>分阶段耗时 / 文件访问</summary>'+Object.entries(e.timing.stages_ms||{}).map(([k,v])=>`<div>${esc(timingLabels[k]||k)}：${(v/1000).toFixed(3)} 秒</div>`).join('')+Object.entries(e.timing.counts||{}).map(([k,v])=>`<div>${esc(timingLabels[k]||k)}：${esc(v)}</div>`).join('')+'<small>后台刷新与页面请求分别记录；阶段不包含服务商生成耗时。</small></details>';}
  globalThis.studioLocalTiming=timing;
  function production(e){const p=e.production;if(!p)return '';
+   if(e.source==='relay')return `<details><summary>转发详情 · ${esc(stages[p.stage]||p.stage)} · ${esc(p.model)}</summary>
+    <div>${p.application==='batch'?'批量创作':'Studio'} · ${esc(p.key_name||p.provider)} · ${p.scope==='adapter'?'适配器处理异常':'HTTP 调用 '+esc(p.attempts)+' 次'}</div>
+    <div>转发任务 / 用量编号：${esc(p.usage_event_id)}</div></details>`;
    return `<details><summary>任务详情 · ${esc(p.key_name||p.provider)} · ${esc(p.model)}</summary>
    <div>批量版 · 批次 ${esc(p.batch_id)} · 第 ${esc(p.task_index)} 条 · 尝试 ${esc(p.attempt)}</div>
    <div>阶段：${esc(stages[p.stage]||p.stage)} · 当时上报：${esc(results[p.result_state]||p.result_state)}</div>
@@ -66,7 +69,7 @@
      total=d.total;exportData={account,page,filters:Object.fromEntries(params),...d};
      q('#diagnostics-message').textContent=d.server_recording_error?'服务端诊断写入异常，部分记录可能缺失。':d.server_dropped_since_start?`本次服务运行期间有 ${d.server_dropped_since_start} 条诊断未保存（队列满或存储异常）。`:'';
      q('#diagnostics-rows').innerHTML=d.events.map(e=>`<tr><td>${esc(date(e.at))}<br><small>收到：${esc(date(e.received_at))}</small></td>
-       <td>${e.source==='server'?'服务端收到':'客户端上报'}<br>${esc(labels[e.kind])} · ${esc(operationLabel(e))}${e.auth_reason?'<br>'+esc(authLabels[e.auth_reason]||e.auth_reason):''}${e.identity==='claimed'?'<br><small>账号名称未经认证</small>':''}${e.production?'<br>'+esc(e.production.key_name||e.production.provider)+' · '+esc(e.production.model):''}</td>
+       <td>${e.source==='relay'?'服务器转发到上游':e.source==='server'?'服务端收到':'客户端上报'}<br>${esc(labels[e.kind])} · ${esc(operationLabel(e))}${e.auth_reason?'<br>'+esc(authLabels[e.auth_reason]||e.auth_reason):''}${e.identity==='claimed'?'<br><small>账号名称未经认证</small>':''}${e.production?'<br>'+esc(e.production.key_name||e.production.provider)+' · '+esc(e.production.model):''}</td>
        <td>${(e.duration_ms/1000).toFixed(3)} 秒<br>${esc(results[e.production?.result_state]||(e.outcome==='error'?'失败':'成功'))}${e.status?' · HTTP '+esc(e.status):''}${timing(e)}</td>
        <td>${esc(labels[e.category]||e.category)}${e.production?.error_hint?'<br>'+esc(hints[e.production.error_hint]||e.production.error_hint):''}${e.client_recording_error?'<br>客户端暂存异常':''}${e.client_dropped_since_start?'<br>客户端诊断缺失 '+esc(e.client_dropped_since_start)+' 条':''}</td><td>${esc(e.device||'—')}<br>${esc(e.version||'版本未提供')}<br>${esc(e.host||e.peer||'—')}</td>
        <td>${e.production?.upstream_request_id?'服务商：'+esc(e.production.upstream_request_id)+'<br>':''}${esc(e.request_id||'—')}</td></tr>${e.production?'<tr class="production-detail"><td colspan="6">'+production(e)+'</td></tr>':''}`).join('')||'<tr><td colspan="6">暂无匹配记录。客户端诊断需要升级客户端；断网期间不会实时到达后台。</td></tr>';

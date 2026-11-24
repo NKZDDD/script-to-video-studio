@@ -292,7 +292,7 @@ def view(name: str, request: Request, page: int = 1, source: str = '', outcome: 
     current(request)
     auth = request.app.state.auth
     user_id(auth, name)
-    if (source not in ('', 'server', 'client') or outcome not in ('', 'success', 'error') or
+    if (source not in ('', 'server', 'client', 'relay') or outcome not in ('', 'success', 'error') or
             kind not in ('', 'auth', 'llm', 'provider', 'local') or not 1 <= hours <= 720 or
             not 1 <= page <= 1000 or (request_id and not re.fullmatch(r'[a-f0-9-]{36}', request_id)) or
             (upstream_request_id and not re.fullmatch(r'[a-zA-Z0-9_-]{8,128}', upstream_request_id)) or

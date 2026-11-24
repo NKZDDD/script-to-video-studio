@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS relay_jobs(
     kind TEXT NOT NULL, state TEXT NOT NULL, checksum TEXT NOT NULL, updated INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS relay_jobs_owner_state ON relay_jobs(owner,state);
 CREATE INDEX IF NOT EXISTS relay_jobs_updated ON relay_jobs(updated);
+CREATE TABLE IF NOT EXISTS relay_diagnostic_offsets(
+    job TEXT PRIMARY KEY REFERENCES relay_jobs(id) ON DELETE CASCADE, offset INTEGER NOT NULL);
 """
 
 

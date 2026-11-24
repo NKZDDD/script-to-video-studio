@@ -2,6 +2,7 @@
 
 import base64
 import importlib
+import importlib.util
 import ipaddress
 import json
 import os
@@ -40,7 +41,7 @@ def upstream_only(event, args):
             raise PermissionError("relay local address")
 
 
-def adapter_for(body, root, folder):
+def adapter_for(body, root, folder, trace=None):
     package("core", root)
     providers = package("core.providers", root / "providers")
     module("core.paths")
@@ -52,6 +53,8 @@ def adapter_for(body, root, folder):
     )
 
     def remember(task_id, **fields):
+        if trace:
+            trace.submitted = True
         (folder / "upstream.tmp").write_text(
             json.dumps({"task_id": str(task_id), "resume": fields}), encoding="utf-8"
         )
@@ -65,8 +68,8 @@ def adapter_for(body, root, folder):
     )
     module(
         "core.request_trace",
-        request_call=lambda f: f,
-        download_call=lambda f: f,
+        request_call=trace.wrapped if trace else lambda f: f,
+        download_call=(lambda f: trace.wrapped(f, download=True)) if trace else lambda f: f,
         observe_request=lambda *a: None,
         observe_response=lambda *a: None,
     )
@@ -97,7 +100,23 @@ def adapter_for(body, root, folder):
 
 
 def execute(body, root, folder):
-    provider = adapter_for(body, root, folder)
+    if body["kind"] == "catalog":
+        return run_adapter(body, root, folder)
+    # The isolated interpreter excludes the script directory from sys.path.
+    spec = importlib.util.spec_from_file_location("relay_trace", Path(__file__).with_name("relay_trace.py"))
+    tracing = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tracing)
+    trace = tracing.UpstreamTrace(folder)
+    with trace.transport():
+        try:
+            return run_adapter(body, root, folder, trace)
+        except Exception as exc:
+            trace.adapter_error(exc)
+            raise
+
+
+def run_adapter(body, root, folder, trace=None):
+    provider = adapter_for(body, root, folder, trace)
     from core import model_catalog, providers
     from core.providers.base import ImageTask, VideoTask
 
@@ -139,6 +158,8 @@ def execute(body, root, folder):
     generate(task, str(dest), log=lambda *args: None, poll_timeout=2400)
     from core.apiutil import _check_saved
 
+    if trace:
+        trace.last_stage = "download"
     _check_saved(str(dest), "relay")
     return {"state": "ready"}
 

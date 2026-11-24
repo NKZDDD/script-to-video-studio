@@ -29,7 +29,24 @@ class Demo(Provider):
         assert task.refs[0].startswith('data:image/png;base64,')
         with Path('submitted-count').open('a') as file:
             file.write('1')
-        Image.effect_noise((128,128),50).save(dest)
+        import io
+        import requests
+        from unittest.mock import patch
+        image = io.BytesIO()
+        Image.effect_noise((128,128),50).save(image, 'PNG')
+        def send(session, req, **options):
+            resp = requests.Response()
+            resp.status_code = 200
+            resp.headers['x-request-id'] = 'upstream-test-id'
+            resp._content = image.getvalue() if '/private-image' in req.url else b'{}'
+            resp._content_consumed = True
+            return resp
+        with patch.object(requests.Session, 'send', send):
+            self.session.request('POST', '/v1/images/uploads', json_body={'secret': 'omit-me'}, submit=False)
+            requests.put('https://example.test/file?signature=omit-me', data=b'image')
+            self.session.request('POST', '/v1/images/generations', json_body={'prompt':'omit-me'})
+            self.session.request('GET', '/v1/tasks/opaque')
+            self.session.save_item('https://example.test/private-image?signature=omit-me', dest)
     def generate_video(self, task, dest, **kwargs):
         header = bytes.fromhex('000000186674797069736f6d0000020069736f6d69736f32')
         Path(dest).write_bytes(header + bytes(2048))
@@ -120,10 +137,11 @@ def test_policy_is_scoped_and_legacy_key_is_withheld(deployed):
     assert post(c, "adapters/route", policy).status_code == 403
 
 
-@pytest.mark.parametrize("kind", ["image", "video"])
-def test_relay_job_survives_route_change_and_duplicate_submission(deployed, kind):
+@pytest.mark.parametrize(("kind", "app"), [("image", "batch"), ("image", "studio"), ("video", "batch")])
+def test_relay_job_survives_route_change_and_duplicate_submission(deployed, kind, app):
     c, auth, policy = deployed
-    header = dict(client(c, "customer", "batch"), **{"X-Respect-Relay": "1"})
+    policy = dict(policy, application=app)
+    header = dict(client(c, "customer", app), **{"X-Respect-Relay": "1"})
     assert post(c, "adapters/route", policy).status_code == 200
     config = verify(c, header).json()["provider_config"]["julun"]
     _, _owner, kid, rev, field = config["api_key"].split("|")
@@ -186,7 +204,18 @@ def test_relay_job_survives_route_change_and_duplicate_submission(deployed, kind
     with auth.store.connect(write=True) as db:
         db.execute("UPDATE relay_jobs SET state='unknown' WHERE id=?", (jid,))
     assert call("status", job).json()["state"] == "ready"
+    if kind == "image":
+        filters = dict(source="relay", kind="provider", usage_event_id=jid, application=app)
+        diag = c.get("/admin/api/users/customer/diagnostics", params=filters)
+        assert diag.status_code == 200 and diag.json()["total"] == 5, diag.text
+        events = diag.json()["events"]
+        assert [e["operation"] for e in reversed(events)] == ["references", "references", "submit", "query", "download"]
+        assert all(e["production"]["usage_event_id"] == jid and e["status"] == 200 for e in events)
+        assert all(e["production"]["upstream_request_id"] == "upstream-test-id" for e in events)
+        assert all(s not in diag.text for s in ("mock-credential", "omit-me", "private-image"))
+        other_app = "studio" if app == "batch" else "batch"
+        assert c.get("/admin/api/users/customer/diagnostics", params=dict(filters, application=other_app)).json()["total"] == 0
     auth.create_user("other", PASSWORD)
     assert call("status", job, client(c, "other", "batch")).status_code == 404
-    assert call("read", dict(job, offset=0), client(c, "customer", "studio")).status_code == 404
+    assert call("read", dict(job, offset=0), client(c, "customer", "studio" if app == "batch" else "batch")).status_code == 404
     assert call("open", dict(start, job=str(uuid4()))).status_code == 409
