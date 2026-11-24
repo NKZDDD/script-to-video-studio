@@ -41,11 +41,11 @@ def upstream_only(event, args):
             raise PermissionError("relay local address")
 
 
-def adapter_for(body, root, folder, trace=None):
+def adapter_for(body, root, folder, trace=None, uploads=None):
     package("core", root)
     providers = package("core.providers", root / "providers")
     module("core.paths")
-    module("core.uploader")
+    module("core.uploader", _upload_slot=uploads.reference if uploads else None)
     module(
         "core.probe",
         find_ffprobe=lambda: shutil.which("ffprobe"),
@@ -103,20 +103,24 @@ def execute(body, root, folder):
     if body["kind"] == "catalog":
         return run_adapter(body, root, folder)
     # The isolated interpreter excludes the script directory from sys.path.
-    spec = importlib.util.spec_from_file_location("relay_trace", Path(__file__).with_name("relay_trace.py"))
-    tracing = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tracing)
-    trace = tracing.UpstreamTrace(folder)
-    with trace.transport():
+    def adjacent(name):
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+        implementation = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(implementation)
+        return implementation
+
+    uploads = adjacent("relay_uploads").UploadQueue(folder)
+    trace = adjacent("relay_trace").UpstreamTrace(folder, clock=uploads.network_clock)
+    with uploads.transport(), trace.transport():
         try:
-            return run_adapter(body, root, folder, trace)
+            return run_adapter(body, root, folder, trace, uploads)
         except Exception as exc:
             trace.adapter_error(exc)
             raise
 
 
-def run_adapter(body, root, folder, trace=None):
-    provider = adapter_for(body, root, folder, trace)
+def run_adapter(body, root, folder, trace=None, uploads=None):
+    provider = adapter_for(body, root, folder, trace, uploads)
     from core import model_catalog, providers
     from core.providers.base import ImageTask, VideoTask
 

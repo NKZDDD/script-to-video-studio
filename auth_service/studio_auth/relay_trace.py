@@ -51,7 +51,8 @@ def identifier(value):
 
 
 class UpstreamTrace:
-    def __init__(self, folder):
+    def __init__(self, folder, *, clock=time.monotonic):
+        self.clock = clock
         self.path = folder / "upstream-events.jsonl"
         self.active = ContextVar("upstream_operation", default=None)
         self.submitted = False
@@ -86,7 +87,7 @@ class UpstreamTrace:
             self.last_stage = stage
             self.last_error = bool(exc is not None or status >= 400)
             row = dict(info, stage=stage, event_id=str(uuid4()), at=int(time.time()),
-                       duration_ms=round((time.monotonic() - started) * 1000),
+                       duration_ms=round((self.clock() - started) * 1000),
                        category=error_category(exc, status))
             with self.path.open("ab") as out:
                 out.write(json.dumps(row, separators=(",", ":")).encode("ascii") + b"\n")
@@ -95,7 +96,7 @@ class UpstreamTrace:
 
     def adapter_error(self, exc):
         if not self.last_error:
-            self.finish(self.last_stage, time.monotonic(), {"attempts": 0, "scope": "adapter"}, exc)
+            self.finish(self.last_stage, self.clock(), {"attempts": 0, "scope": "adapter"}, exc)
 
     def wrapped(self, fn, download=False):
         @wraps(fn)
@@ -105,7 +106,7 @@ class UpstreamTrace:
                 args[1] if len(args) > 1 else kw["path"], kw.get("json_body"), adapter=True)
             info = {"attempts": 0}
             token = self.active.set(info)
-            start = time.monotonic()
+            start = self.clock()
             error = None
             try:
                 result = fn(session, *args, **kw)
@@ -133,7 +134,7 @@ class UpstreamTrace:
                 self.observe(outer, response)
                 return response
             stage = self.stage(method.upper(), url, kw.get("json"))
-            info, start = {"attempts": 1}, time.monotonic()
+            info, start = {"attempts": 1}, self.clock()
             try:
                 response = original(session, method, url, *args, **kw)
                 self.observe(info, response)
