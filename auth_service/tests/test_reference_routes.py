@@ -14,11 +14,14 @@ from test_provisioning import DEVICE, verify
 def test_client_r2_reference_grant_is_owner_job_and_model_bound(deployed, monkeypatch, app):
     c, auth, route = deployed
     route = dict(route, application=app)
-    assert post(c, "adapters/route", route).status_code == 200
     policy = dict(route, mode="client_r2", model="fixture")
     assert post(c, "adapters/reference-route", policy, csrf="invalid").status_code == 403
     saved = post(c, "adapters/reference-route", policy)
     assert saved.status_code == 200, saved.text
+    inventory = c.get("/admin/api/adapters").json()
+    assert dict(provider=route["provider"], application=app) not in inventory["routes"]
+    assert post(c, "adapters/reference-route", dict(policy, provider="absent", mode="auto")).status_code == 409
+    assert post(c, "adapters/route", route).status_code == 200
     h = dict(client(c, "customer", app), **{"X-Respect-Relay": "1", "X-Respect-Reference-Routing": "1"})
     cfg = verify(c, h).json()["provider_config"]["julun"]
     _, _, kid, revision, field, rules = cfg["api_key"].split("|")

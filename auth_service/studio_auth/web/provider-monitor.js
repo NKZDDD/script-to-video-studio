@@ -66,7 +66,7 @@
   if(current===epoch&&ticket===request&&active())timer=setTimeout(()=>refresh(),5000);
  }
  function route(){
-  const show=Boolean(csrf)&&location.hash==='#provider-monitor';document.querySelector('main').classList.toggle('monitor-active',show);document.querySelector('#workspace').hidden=!csrf||show;
+  const show=Boolean(csrf)&&location.hash==='#provider-monitor';document.querySelector('main').classList.toggle('monitor-active',show);document.querySelector('#workspace').hidden=!csrf||show||location.hash==='#provider-adapters';
   if(show&&page.hidden){epoch++;page.hidden=false;mount();refresh(true);}
   else if(!show&&!page.hidden){epoch++;request++;clearTimeout(timer);page.hidden=true;page.removeEventListener('click',edit);page.replaceChildren();data=null;keys=null;}
  }

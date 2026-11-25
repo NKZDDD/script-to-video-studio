@@ -35,7 +35,7 @@ function sessionState(s,now){
  return '已撤销 · '+date(s.revoked_at)+(reason?' · '+reason:'');
 }
 function message(text,error=false){$('#message').textContent=text;$('#message').classList.toggle('error',error);$('#message').hidden=!text;}
-function locked(){authEpoch++;csrf='';accountCsrf='';clearTeam();adminApplication='';userListRequest++;rows=[];$('#users').replaceChildren();document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('#login').hidden=false;$('#workspace').hidden=true;$('#identity').hidden=true;$('#editor').close();document.querySelector('#provisioning')?.close();document.querySelector('#r2-manager')?.close();document.querySelector('#adapter-manager')?.close();document.querySelector('#request-diagnostics')?.close();window.dispatchEvent(new Event('studio-admin-auth'));}
+function locked(){authEpoch++;csrf='';accountCsrf='';clearTeam();adminApplication='';userListRequest++;rows=[];$('#users').replaceChildren();document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('#login').hidden=false;$('#workspace').hidden=true;$('#identity').hidden=true;$('#editor').close();document.querySelector('#provisioning')?.close();document.querySelector('#r2-manager')?.close();document.querySelector('#request-diagnostics')?.close();window.dispatchEvent(new Event('studio-admin-auth'));}
 async function api(path,body){
  const epoch=authEpoch;
  const response=await fetch('/admin/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||accountCsrf},body:JSON.stringify(body)});

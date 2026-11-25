@@ -85,10 +85,13 @@ def update_reference(body: ReferenceEdit, request: Request):
             raise AuthError(422, "reference_mode", "该模型的适配器未声明支持公网图片链接")
     with auth.store.connect(write=True) as db:
         active = db.execute("SELECT sha256 FROM adapter_policy WHERE id=1").fetchone()
-        if not active or active[0] != body.sha256 or body.provider not in enabled(db, body.application):
-            raise AuthError(409, "route_changed", "请先启用该应用的服务器转发并刷新页面")
+        bundle = _active(db)
+        if not active or active[0] != body.sha256 or not any(
+            p["id"] == body.provider for p in bundle["providers"]
+        ):
+            raise AuthError(409, "route_changed", "当前发布的服务商已变化，请刷新页面")
         native = (body.provider, body.model) == (NATIVE_PROVIDER, NATIVE_MODEL)
-        if body.mode != "auto" and (not approved(_active(db), body.provider)
+        if body.mode != "auto" and (not approved(bundle, body.provider)
             or (body.mode == "client_native") != native):
             raise AuthError(422, "reference_mode", "该适配器和模型不支持所选上传目的地")
         key = (body.application, body.provider, body.model)
