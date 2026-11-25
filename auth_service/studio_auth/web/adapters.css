@@ -6,3 +6,7 @@
 #adapter-manager .route-list :is(td,th){padding:10px 6px;text-align:left}
 #adapter-manager .route-list small{display:block;color:#626879;font-weight:normal}
 #adapter-manager .route-list select{min-width:8em;max-width:100%}
+
+#adapter-manager [data-ref-form]{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+#adapter-manager [data-ref-form] label{display:grid;gap:5px;flex:1 1 12rem;min-width:0}
+#adapter-manager [data-ref-form] :is(input,select){width:100%;box-sizing:border-box}

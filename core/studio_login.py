@@ -65,6 +65,7 @@ class LoginManager:
     def _post(self, action, body, access=None):
         headers = {"Content-Type": "application/json", "Accept": "application/json", "X-Respect-Quota": "1"}
         headers["X-Respect-Relay"] = "1"
+        headers["X-Respect-Reference-Routing"] = "1"
         if action.startswith("relay/") or action in ("login", "verify", "refresh", "storage/sign", "adapters", "quota/reserve"):
             from . import updates
             # Re-use the verified identity for this request only, not persisted credentials.
@@ -83,7 +84,7 @@ class LoginManager:
             owner = ('name:'+name, name, self._diagnostics_dir)
         started, error, status = time.monotonic(), None, 0
         try:
-            with self.opener.open(request, timeout=50 if action == 'relay/catalog' else 15) as response:
+            with self.opener.open(request, timeout=50 if action in ('relay/catalog', 'relay/reference') else 15) as response:
                 status = getattr(response, 'status', 200)
                 raw = response.read(4194305)
                 if len(raw) > 4194304:

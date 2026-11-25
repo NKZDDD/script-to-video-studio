@@ -88,7 +88,7 @@ def adapter_for(body, root, folder, trace=None, uploads=None):
     providers.REGISTRY = {cls.id: cls}
     providers.resolve_id = lambda pid: pid
     credential = body["credential"]
-    if cls.per_account_serial:
+    if cls.per_account_serial and body["kind"] != "reference_capability":
         from core.accounts import parse_accounts
 
         accounts = parse_accounts(credential)
@@ -100,7 +100,7 @@ def adapter_for(body, root, folder, trace=None, uploads=None):
 
 
 def execute(body, root, folder):
-    if body["kind"] == "catalog":
+    if body["kind"] in ("catalog", "reference_ticket", "reference_capability"):
         return run_adapter(body, root, folder)
     # The isolated interpreter excludes the script directory from sys.path.
     def adjacent(name):
@@ -119,12 +119,50 @@ def execute(body, root, folder):
             raise
 
 
+def prepare_references(body, payload, provider):
+    kind = body["kind"]
+    mode = body.get("reference_mode", "auto")
+    prepared = body.get("prepared", {})
+    if mode.endswith("_r2") and payload.get("refs") and not provider.accepts_url(payload["model"], kind):
+        raise ValueError("Model cannot accept storage URLs")
+    if mode != "auto":
+        import requests
+        for i, ref in enumerate(payload.get("refs", [])):
+            item = prepared.get(str(i))
+            if item:
+                if mode == "server_r2":
+                    data = base64.b64decode(ref.split(",", 1)[1], validate=True)
+                    with requests.put(item["upload_url"], headers=item["headers"], data=data,
+                                      timeout=(180, 180), allow_redirects=False) as response:
+                        if not 200 <= response.status_code < 300:
+                            response.raise_for_status()
+                            raise ValueError("R2 upload rejected")
+                payload["refs"][i] = item["url"]
+        if mode == "client_native":
+            # Only values issued and retained by this server for this exact job.
+            allowed = {item["url"] for item in prepared.values()}
+            if any(ref not in allowed for ref in payload.get("refs", [])):
+                raise ValueError("Unknown native reference")
+            provider._native_reference_urls = lambda refs, log, cancel: list(refs)
+
+
 def run_adapter(body, root, folder, trace=None, uploads=None):
     provider = adapter_for(body, root, folder, trace, uploads)
     from core import model_catalog, providers
     from core.providers.base import ImageTask, VideoTask
 
     cls = type(provider)
+    if body["kind"] == "reference_capability":
+        try:
+            caps = provider.capabilities()
+        except NotImplementedError:
+            caps = {}
+        media_types = [k for k in cls.supports if body["model"] in (caps.get(k) or {}).get("models", ())]
+        return {"url_supported": all(provider.accepts_url(body["model"], k) for k in (media_types or cls.supports))}
+    if body["kind"] == "reference_ticket":
+        ticket = provider.session.request("POST", "/v1/images/uploads", json_body=body["metadata"],
+                                          timeout=25, retries=0, submit=False)
+        return {k: ticket[k] for k in ("url", "upload_url", "headers")}
     if body["kind"] == "catalog":
         if cls.id in ("hvtald", "xmd"):
             cap = provider.capabilities()
@@ -145,6 +183,12 @@ def run_adapter(body, root, folder, trace=None, uploads=None):
         return {"rows": result["rows"], "strict": result.get("strict", False)}
     payload = json.loads((folder / "payload").read_bytes())
     kind = body["kind"]
+    try:
+        prepare_references(body, payload, provider)
+    except Exception as exc:
+        # No generation request has been issued during ticket resolution or the R2 PUT.
+        exc.provider_task_failed = True
+        raise
     if provider.needs_bytes(payload["model"]):
         refs = []
         for index, ref in enumerate(payload.get("refs", [])):

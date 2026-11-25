@@ -58,7 +58,8 @@ def inventory(request: Request):
         active = db.execute('SELECT sha256 FROM adapter_policy WHERE id=1').fetchone()
         rows = db.execute('SELECT sha256,version,providers,created_at FROM adapter_bundles ORDER BY created_at DESC, rowid DESC').fetchall()
         routes = [dict(r) for r in db.execute('SELECT provider,application FROM provider_routes')]
-    return {'active': active['sha256'] if active else '', 'routes': routes, 'bundles':
+        reference_routes = [dict(r) for r in db.execute('SELECT * FROM reference_routes ORDER BY application,provider,model')]
+    return {'active': active['sha256'] if active else '', 'routes': routes, 'reference_routes': reference_routes, 'bundles':
             [dict(row, providers=json.loads(row['providers'])) for row in rows]}
 
 

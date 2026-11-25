@@ -234,12 +234,13 @@ def create_app(settings=None, *, clock=None):
                     raise AuthError(426, 'quota_client_required', '此账号已启用生成次数额度，请升级客户端后登录')
         observe(request, result, body.device_id)
         from .provisioning import configuration
-        from .provider_routes import enabled, client_configuration
+        from .provider_routes import enabled, client_configuration, policies
         uid = result['user']['id']
         with request.app.state.auth.store.connect() as db:
             routed = enabled(db, request_application(request))
+            rules = policies(db, request_application(request)) if request.headers.get("x-respect-reference-routing") == "1" else {}
         supported = request.headers.get('x-respect-relay') == '1'
-        result['provider_config'] = client_configuration(configuration(request.app.state.auth, uid), routed, uid, supported)
+        result['provider_config'] = client_configuration(configuration(request.app.state.auth, uid), routed, uid, supported, rules)
         from .storage import configuration as storage_configuration
         result['storage_config'] = storage_configuration(request.app.state.auth, result['user']['id'])
         from .adapters import configuration as adapter_configuration

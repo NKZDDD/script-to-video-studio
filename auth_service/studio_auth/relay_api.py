@@ -22,12 +22,14 @@ from pydantic import Field
 from . import quota, relay_diagnostics
 from .adapters import _active
 from .admin import Body
-from .provider_routes import approved, enabled, runtime, update_route
+from .provider_routes import approved, enabled, policies, runtime, update_route, update_reference
+from .relay_references import Reference
 from .releases import require_client
 from .service import AuthError, request_application
 
 router = APIRouter()
 router.post("/admin/api/adapters/route")(update_route)
+router.post("/admin/api/adapters/reference-route")(update_reference)
 CHUNK = 512 * 1024
 MAX_BYTES = 160 * 1024 * 1024
 SLOTS = threading.BoundedSemaphore(4)
@@ -52,6 +54,7 @@ class Key(Identity):
 
 
 class Start(Key):
+    reference_mode: Literal["auto", "client_native", "client_r2", "server_r2"] = "auto"
     job: Identifier
     kind: Literal["image", "video"]
     model: str = Field(min_length=1, max_length=200)
@@ -125,7 +128,7 @@ def launch(spec, folder, on_progress=None):
     }
     env["PYTHONIOENCODING"] = "utf-8"
     # -I ignores PYTHON* env, so use explicit UTF-8 for stdin as well.
-    limit = 45 if spec["kind"] == "catalog" else 3600
+    limit = 45 if spec["kind"] in ("catalog", "reference_ticket", "reference_capability") else 3600
     with subprocess.Popen(
         [sys.executable, "-I", "-X", "utf8", str(WORKER), str(runtime())],
         stdin=subprocess.PIPE,
@@ -158,6 +161,12 @@ def launch(spec, folder, on_progress=None):
     if reply.stat().st_size > 3 * 1024 * 1024:
         raise ValueError("relay reply too large")
     return json.loads(reply.read_text("utf-8"))
+
+
+@router.post("/api/v1/auth/relay/reference")
+def reference(body: Reference, request: Request):
+    from .relay_references import issue
+    return issue(body, request)
 
 
 @router.post("/api/v1/auth/relay/catalog")
@@ -248,6 +257,9 @@ def start(body: Start, request: Request):
             and body.kind != "video"
         ):
             raise AuthError(403, "model_forbidden", "此 Key 未授权该模型或任务类型")
+        mode = policies(db, app).get(body.provider, {}).get(body.model, "auto")
+        if mode != body.reference_mode:
+            raise AuthError(409, "route_changed", "参考图线路已更改，请升级客户端并刷新后台配置")
         active = db.execute(
             "SELECT COUNT(*) FROM relay_jobs WHERE owner=? AND state IN ('upload','running')",
             (uid,),
@@ -258,6 +270,7 @@ def start(body: Start, request: Request):
             "INSERT INTO relay_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (jid, *key, "upload", body.checksum, auth.now()),
         )
+        db.execute("INSERT INTO relay_reference_policy VALUES(?,?)", (jid, mode))
         (directory(auth) / jid).mkdir(mode=0o700, exist_ok=True)
     return {"state": "upload"}
 
@@ -288,7 +301,7 @@ def part(body: Part, request: Request):
     return {"ok": True}
 
 
-def validate_task(task, row, storage):
+def validate_task(task, row, storage, mode="auto", receipts=None):
     keys = {"prompt", "refs", "model", "extra"} | (
         {"size", "n"} if row["kind"] == "image" else {"duration", "ratio", "resolution"}
     )
@@ -331,7 +344,11 @@ def validate_task(task, row, storage):
         ):
             raise ValueError()
 
-    for ref in task.get("refs", []):
+    for slot, ref in enumerate(task.get("refs", [])):
+        if mode.startswith("client_") and (receipts or {}).get(slot, {}).get("marker") == ref and isinstance(ref, str):
+            continue
+        if mode == "client_native" or (mode == "client_r2" and not str(ref).startswith("https://")):
+            raise ValueError()
         asset(ref)
 
     def safe(v):
@@ -426,7 +443,12 @@ def submit(body: Job, request: Request):
             size = len(raw)
             if hashlib.sha256(raw).hexdigest() != row["checksum"]:
                 raise ValueError()
-            validate_task(json.loads(raw), row, storage)
+            from . import relay_references
+            with auth.store.connect() as db:
+                mode, receipts = relay_references.load(db, jid)
+            task = json.loads(raw)
+            validate_task(task, row, storage, mode, receipts)
+            prepared = relay_references.prepare(auth, uid, jid, mode, receipts, task, storage)
             del raw
         except (ValueError, TypeError, OSError, RecursionError):
             with auth.store.connect() as db:
@@ -460,13 +482,14 @@ def submit(body: Job, request: Request):
             if payload.stat().st_size != size:
                 raise AuthError(409, "invalid_offset", "校验期间任务内容发生变化，请重新检查素材")
             quota.reserve(db, uid, app, jid, auth.now())
+            db.execute("DELETE FROM relay_reference_slots WHERE job=?", (jid,))
             db.execute(
                 "UPDATE relay_jobs SET state='running',updated=? WHERE id=?",
                 (auth.now(), jid),
             )
         threading.Thread(
             target=run_job,
-            args=(auth, jid, dict(spec, kind=row["kind"]), folder),
+            args=(auth, jid, dict(spec, kind=row["kind"], reference_mode=mode, prepared=prepared), folder),
             daemon=True,
         ).start()
         taken = False
