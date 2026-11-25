@@ -52,14 +52,14 @@ function rerollSelection(){
  const visible=new Set(S.visibleKeys);
  return S.data.tasks.filter(t=>visible.has(t.key)&&t.selected&&t.done&&!S.data.running?.[t.key]);
 }
-function taskState(t) {
+function taskState(t,failedKeys) {
  if(!t)return {label:'元数据',cls:''};
  const run=S.data.running?.[t.key];
  if(t.done)return {label:'已完成',cls:'rv-good'};
  if(run)return run.state==='running'?{label:'生成中',cls:'rv-warn'}:run.state==='queued'?{label:'排队中',cls:'rv-warn'}:{label:/^等待/.test(run.msg||'')?'等待上游':'待开始',cls:'rv-warn'};
  if(t.submitted)return {label:'已提交待取回',cls:'rv-warn'};
- if(S.data.failures.some(f=>f.target===t.key))return {label:'失败',cls:'rv-bad'};
- return {label:t.missing_selection.length?'待依赖':'待生产',cls:''};
+ if(failedKeys ? failedKeys.has(t.key) : S.data.failures.some(f=>f.target===t.key))return {label:'失败',cls:'rv-bad'};
+ return t.missing_selection.length?{label:'待依赖',cls:'rv-warn'}:{label:'待生产',cls:''};
 }
 function linker(keys) {
  if(!keys.length)return esc;
@@ -395,7 +395,7 @@ function production() {
  `<div id="publication-errors"></div>
  <div class="rv-panel"><div class="rv-row"><h3>本次服务商与并发</h3>${btn('填写 / 管理密钥','providers')}</div><div class="rv-service-head"><span>生产类型</span><span>服务商</span><span>模型</span><span>比例</span><span>清晰度 / 秒数</span><span>并发</span></div><div id="production-services"></div><p class="rv-caption">各行共享全局总上限与服务商上限；批内并发不能相加当作可用额度。设置变更只影响下次开始的批次。比例和视频的秒数都是直接传给服务商的参数，选「跟随任务」时用每条任务里写的值；下拉里是当前模型声明支持的档位。改了秒数，提示词仍是按原秒数写的。技术失败自动重试最多 ${esc(S.boot.retry)} 次，在 设置 → 并发与重试 里改。</p></div>
  <div id="jobs"></div>
- <div class="rv-toolbar"><select id="tree-mode" aria-label="树形分组">${[['family','按资源分类（父子）'],['type-episode','按资源类型 → 集'],['episode','按集 → 资源类型'],['disk','按磁盘目录']].map(([v,n])=>option(v,n,S.treeMode)).join('')}</select><label class="rv-search"><input id="asset-search" type="search" aria-label="搜索资源" placeholder="搜索人物、场景、任务 ID、文件名" value="${esc(S.filters.asset||'')}"></label><select id="asset-status" aria-label="资源状态">${choices(['全部状态','待生产','已完成','失败','已提交待取回','选择有阻塞'],S.filters.assetStatus||'全部状态')}</select><select id="asset-type" aria-label="资源类型">${option('','全部类型',S.filters.assetType||'')}${Object.entries(cats).map(([k,v])=>option(k,v,S.filters.assetType)).join('')}</select></div>
+ <div class="rv-toolbar"><select id="tree-mode" aria-label="树形分组">${[['family','按资源分类（父子）'],['type-episode','按资源类型 → 集'],['episode','按集 → 资源类型'],['disk','按磁盘目录']].map(([v,n])=>option(v,n,S.treeMode)).join('')}</select><label class="rv-search"><input id="asset-search" type="search" aria-label="搜索资源" placeholder="搜索人物、场景、任务 ID、文件名" value="${esc(S.filters.asset||'')}"></label><select id="asset-status" aria-label="资源状态">${choices(['全部状态','待生产','待依赖','已完成','失败','已提交待取回','选择有阻塞'],S.filters.assetStatus||'全部状态')}</select><select id="asset-type" aria-label="资源类型">${option('','全部类型',S.filters.assetType||'')}${Object.entries(cats).map(([k,v])=>option(k,v,S.filters.assetType)).join('')}</select></div>
   <div class="rv-row rv-selection"><span id="selection-count"></span><label class="rv-quality-filter"><input type="checkbox" id="asset-rejected" ${S.filters.rejected?'checked':''}>只看不合格</label><div class="rv-actions">${btn('选中当前结果','select-visible')}${btn('取消当前结果','clear-visible')}${btn('批量重抽当前已选…','reroll-selected','disabled')}${btn('全项目全选','select-all')}${btn('补选依赖','dependencies')}${btn('批量删除已选产物…','production-delete')}${btn('批量放弃已选待取回','drop-submitted-batch')}</div></div><div id="dependency-alert"></div>
  <div class="rv-production-grid"><div class="rv-panel rv-tree-panel"><div id="resource-tree" role="region" aria-label="生产资源列表" tabindex="0"></div></div><aside class="rv-panel rv-detail" id="resource-detail" aria-label="资源详情" tabindex="0"></aside></div>`;
  renderServices();renderPublication();renderTree();renderDetail();renderJobs();renderPlan();
@@ -481,20 +481,22 @@ async function choosePath(mode,root=''){
  dialog(mode==='project'?'修改已有项目目录':mode==='data'?'修改程序数据目录':'选择默认生产目录',`<p>${mode==='project'?'填写新的完整项目目录。保存会移动整个项目并更新契约路径，不合并已有目录；请先结束该项目的生产批次和 Agent 文件写入。':mode==='data'?'填写新的空目录。保存会复制配置、密钥和外挂，并记住新位置；已有项目和旧数据保留。':'保存后新建项目使用此父目录，已有项目不移动。'}</p><input id="path-destination" aria-label="目标目录" value="${esc(current)}"><div class="rv-actions">${btn('浏览此目录','path-browse')}${btn('磁盘列表','path-roots')}${btn('保存目录','path-save','',true)}</div><div id="path-folders"></div>`);
 }
 async function browsePath(path){const d=await api('paths/browse',{path});$('#path-folders').innerHTML=`<p><code>${esc(d.path||'磁盘 / 网络路径可在上方输入')}</code></p>${d.path?btn('上一级','path-folder',`data-path="${esc(d.parent)}"`):''}${d.dirs.map(p=>`<div>${btn(p,'path-folder',`data-path="${esc(p)}"`)}</div>`).join('')}`;if(d.path)$('#path-destination').value=d.path;}
-function matchedResources() {
- const tasks=new Map(S.data.tasks.map(t=>[t.key,t])),bad=new Set(S.data.failures.map(x=>x.target));
+function matchedResources(bad=new Set(S.data.failures.map(x=>x.target))) {
+ const tasks=new Map(S.data.tasks.map(t=>[t.key,t]));
  return S.data.resources.filter(r=>{const t=tasks.get(r.task_key),q=(S.filters.asset||'').toLowerCase();
  if(!`${r.name} ${r.id} ${t?.key||''} ${t?.output||''}`.toLowerCase().includes(q))return false;
  if(S.filters.assetType&&t?.kind!==S.filters.assetType)return false;
   if(S.filters.rejected&&!t?.rejected)return false;
- return !S.filters.assetStatus||S.filters.assetStatus==='全部状态'||(S.filters.assetStatus==='已完成'&&t?.done)||(S.filters.assetStatus==='待生产'&&t&&!t.done)||(S.filters.assetStatus==='失败'&&bad.has(t?.key))||(S.filters.assetStatus==='已提交待取回'&&t&&!t.done&&t.submitted)||(S.filters.assetStatus==='选择有阻塞'&&t?.missing_selection.length);
+ if(['待生产','待依赖'].includes(S.filters.assetStatus))return taskState(t,bad).label===S.filters.assetStatus;
+ return !S.filters.assetStatus||S.filters.assetStatus==='全部状态'||(S.filters.assetStatus==='已完成'&&t?.done)||(S.filters.assetStatus==='失败'&&bad.has(t?.key))||(S.filters.assetStatus==='已提交待取回'&&t&&!t.done&&t.submitted)||(S.filters.assetStatus==='选择有阻塞'&&t?.missing_selection.length);
  });
 }
 function renderTree() {
- const rs=matchedResources(),tasks=new Map(S.data.tasks.map(t=>[t.key,t])),all=new Map(S.data.resources.map(r=>[r.id,r]));
+ const failedKeys=new Set(S.data.failures.map(x=>x.target));
+ const rs=matchedResources(failedKeys),tasks=new Map(S.data.tasks.map(t=>[t.key,t])),all=new Map(S.data.resources.map(r=>[r.id,r]));
  const rank=Object.keys(S.boot.semantics),cmpType=(a,b)=>(rank.indexOf(a)+1||99)-(rank.indexOf(b)+1||99);
  S.visibleKeys=rs.map(r=>r.task_key).filter(Boolean);S.groupKeys={};let gi=0;
- const leaf = r => {const t=tasks.get(r.task_key);return `<div class="rv-leaf ${S.detail===r.id?'active':''}">${t?`<input type="checkbox" data-key="${esc(t.key)}" aria-label="选择 ${esc(r.name)}" ${t.selected?'checked':''}>`:'<span>♪</span>'}<button class="rv-leaf-name" data-action="detail" data-id="${esc(r.id)}"><strong>${esc(r.name)}</strong><small>${esc(r.id)}</small></button><div class="rv-leaf-status">${reviewButton(t)}${(st=>`<span class="rv-badge ${st.cls}">${esc(st.label)}</span>`)(taskState(t))}</div></div>`;};
+ const leaf = r => {const t=tasks.get(r.task_key);return `<div class="rv-leaf ${S.detail===r.id?'active':''}">${t?`<input type="checkbox" data-key="${esc(t.key)}" aria-label="选择 ${esc(r.name)}" ${t.selected?'checked':''}>`:'<span>♪</span>'}<button class="rv-leaf-name" data-action="detail" data-id="${esc(r.id)}"><strong>${esc(r.name)}</strong><small>${esc(r.id)}</small></button><div class="rv-leaf-status">${reviewButton(t)}${(st=>`<span class="rv-badge ${st.cls}">${esc(st.label)}</span>`)(taskState(t,failedKeys))}</div></div>`;};
  const folder = (name,key,children,resources) => {const id='g'+gi++;const keys=[...new Set(resources.map(r=>r.task_key).filter(Boolean))];S.groupKeys[id]=keys;const selected=keys.filter(k=>tasks.get(k)?.selected).length,done=keys.filter(k=>tasks.get(k)?.done).length,state=JSON.stringify([S.root,S.treeMode,S.filters.asset||'',key]),open=S.folders.get(state)??!!S.filters.asset;return `<details class="rv-folder" data-folder="${esc(key)}" ${open?'open':''} data-folder-state="${esc(state)}"><summary data-folder-toggle><input type="checkbox" data-group="${id}" aria-label="选择 ${esc(name)} 当前结果" ${keys.length&&selected===keys.length?'checked':''} ${!keys.length?'disabled':''} data-partial="${selected>0&&selected<keys.length}"><strong>${esc(name)}</strong><small title="已完成几条 · 勾选了几条（都是这一组共几条里的）">已完成 ${done}/${keys.length} · 选中 ${selected}/${keys.length}</small></summary><div class="rv-folderbody">${children}</div></details>`;};
  let html='';
  if(S.treeMode==='family') {
@@ -524,7 +526,9 @@ function renderTree() {
  $('#selection-count').textContent=`全项目选中 ${selected.length}/${S.data.tasks.length} 项 · 当前结果 ${S.visibleKeys.length} 项${selectionStates.has(S.root)?' · 正在保存勾选…':''}`;
  const reroll=$('[data-action="reroll-selected"]'),count=rerollSelection().length;
  reroll.disabled=!count||rerollPending.has(S.root);reroll.textContent=`批量重抽当前已选${count?'（'+count+'）':''}…`;
- $('#plan-summary').textContent=`${selected.filter(t=>!t.done).length} 项待生产 · ${selected.filter(t=>t.done).length} 项可复用`;
+ const counts=new Map([['待生产',0],['待依赖',0],['可复用',0]]);
+ for(const t of selected){const label=t.done?'可复用':taskState(t,failedKeys).label;counts.set(label,(counts.get(label)||0)+1);}
+ $('#plan-summary').textContent=[...counts].filter(([label,n])=>n||label==='待生产'||label==='可复用').map(([label,n])=>n+' 项'+label).join(' · ');
  $('#dependency-alert').innerHTML=missing.length?`<div class="rv-notice is-error">${missing.length} 项缺少已勾选的上游，生产前会阻止提交。点“补选依赖”可以补齐。</div>`:'';
 }
 function renderDetail() {

@@ -65,6 +65,26 @@ def test_project_loading_stale_status_and_manual_refresh(page):
     assert not page.locator('[data-action="select-visible"]').is_disabled()
 
 
+def test_pending_filters_match_badges_selection_and_counts(page):
+    page.evaluate("""() => {
+      const tasks=['ready','blocked','running','failed','submitted','done'].map(key=>({
+        key,kind:'asset',selected:true,done:key==='done',submitted:key==='submitted',
+        dependencies:key==='blocked'?['upstream']:[],missing_selection:key==='blocked'?['upstream']:[],
+        output:key+'.png',params:{}}));
+      Object.assign(testUI.S,{root:'p',page:'production',boot:{features:{},kinds:{},semantics:{CHAR:'人物身份'},retry:0},
+        data:{root:'p',meta:{title:'筛选'},publication:{revision:'r1',errors:[]},production:{},jobs:[],tasks,
+          resources:tasks.map(t=>({id:t.key,task_key:t.key,name:t.key,semantic:'CHAR',episodes:[]})),
+          running:{running:{state:'running'}},failures:[{target:'failed'}]}});
+      testUI.render();
+    }""")
+    for label,key in [('待依赖','blocked'),('待生产','ready')]:
+        page.locator('#asset-status').select_option(label)
+        assert page.evaluate('testUI.S.visibleKeys') == [key]
+        assert page.locator('#resource-tree .rv-badge').text_content() == label
+        assert page.locator('#resource-tree .rv-warn').count() == int(key == 'blocked')
+    assert '1 项待生产 · 1 项待依赖 · 1 项可复用' in page.locator('#plan-summary').inner_text()
+
+
 def test_model_choice_survives_polls_and_rapid_edits(page):
     page.evaluate("""async() => {
       window.serverData={root:'p',meta:{title:'共享盘项目'},refresh:{ready:true,state:'refreshing'},
