@@ -28,6 +28,20 @@ class AkeTests(unittest.TestCase):
         self.assertEqual(_limits("wan3.0-image"), (10, 0, 5))
         self.assertEqual(_limits("grok-imagine-video-1.5"), (7, 0, 0))
 
+    def test_wan_video_sends_original_prompt_with_extension_disabled(self):
+        from unittest.mock import Mock
+        p = AkeProvider(api_key="test-key")
+        p.session.request = Mock(return_value={"metadata": {"url": "https://cdn.example/out.mp4"}})
+        p.session.save_item = Mock()
+        for model in ("wan3.0-video", "wan-3.0-video"):
+            for extra in ({}, {"prompt_extend": True}):
+                with self.subTest(model=model, extra=extra):
+                    p.generate_video(VideoTask(prompt="保留镜头原文", model=model, extra=extra), "out.mp4")
+                    body = p.session.request.call_args.kwargs["json_body"]
+                    self.assertIs(body["prompt_extend"], False)
+                    self.assertEqual(body["prompt"], "保留镜头原文")
+                    self.assertEqual(body["model"], model)
+
     def test_hyphenated_wan_catalog_and_request_keep_ten_images(self):
         from core.model_catalog import apply_catalog
         # /v1/models 只返回 ID，新旧拼写必须一致，不能落入未知模型的 4 图分支。

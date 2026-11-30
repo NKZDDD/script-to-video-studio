@@ -27,7 +27,7 @@ import requests
 from core.apiutil import ApiError, extract_image_items, extract_task_id, extract_video_url
 from core.providers.base import ImageTask, Provider, VideoTask
 
-PATCH_VERSION = "20261104.1"
+PATCH_VERSION = "20261130.1"
 # https://snumom.com/docs/gpt-image-2.html
 # https://snumom.com/docs/grok-imagine-image-2.0.html
 IMAGE_MODELS = ["gpt-image-2", "grok-imagine-image-2.0"]
@@ -290,7 +290,9 @@ class AkeProvider(Provider):
             ]
         if audios:
             body["reference_audios"] = [{"url": ref} for ref in audios]
-        if model.startswith(("wan3.0-", "wan-3.0-video")) and "prompt_extend" in task.extra:
+        if model in ("wan3.0-video", "wan-3.0-video"):
+            body["prompt_extend"] = False
+        elif model.startswith(("wan3.0-", "wan-3.0-video")) and "prompt_extend" in task.extra:
             body["prompt_extend"] = bool(task.extra["prompt_extend"])
 
         log(f"阿珂 {model}: seconds='{sec}' size={body.get('size', '默认')} "
