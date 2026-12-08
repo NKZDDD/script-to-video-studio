@@ -84,6 +84,19 @@ def test_unavailable_accounts_cannot_obtain_upload_signatures(env, monkeypatch, 
     assert not called
 
 
+def test_reference_video_signing_limits_and_types(env):
+    c, _, _ = env
+    h, cfg, body = setup(c)
+    assert cfg['max_video_bytes'] == 200 * 1024 * 1024
+    for mime, ext in storage.VIDEO_TYPES.items():
+        video = dict(body, content_type=mime, bytes=cfg['max_video_bytes'])
+        signed = ticket(c, h, video)
+        assert signed.status_code == 200
+        assert signed.json()['public_url'].endswith(ext)
+        assert ticket(c, h, dict(video, bytes=video['bytes'] + 1)).status_code == 422
+    assert ticket(c, h, dict(body, content_type='audio/wav', bytes=cfg['max_bytes'] + 1)).status_code == 422
+
+
 def test_rotation_and_old_revision_require_refresh(env):
     c, a, _ = env
     h, cfg, body = setup(c)

@@ -217,8 +217,9 @@ class Relay:
                         raise ApiError("转发已停止，尚未生成", kind=TASK_FATAL)
                     data = base64.b64encode(raw[offset : offset + CHUNK]).decode()
                     call("part", offset=offset, data=data)
-        except ApiError:
+        except ApiError as exc:
             submitted.discard()
+            exc.not_submitted = True
             raise
         except Exception as exc:
             if getattr(exc, "code", "") in ("relay_conflict", "already_submitted"):
@@ -257,12 +258,18 @@ class Relay:
                         "storage_denied",
                         "storage_sign_failed",
                         "quota_exhausted",
+                        "money_exhausted",
+                        "price_missing",
+                        "billing_client_required",
+                        "billing_item_invalid",
                         "relay_busy",
                         "relay_unavailable",
                         "quota_event_closed",
                     ):
                         submitted.discard()
-                        raise ApiError(str(exc), kind=TASK_FATAL, err_code=code) from exc
+                        error = ApiError(str(exc), kind=TASK_FATAL, err_code=code)
+                        error.not_submitted = code != "quota_event_closed"
+                        raise error from exc
                     raise ApiError(str(exc), kind=TASK_FATAL, err_code="submitted_pending") from exc
         return retrieve(self.owner, job, dest, cancel, poll_interval, poll_timeout, log)
 

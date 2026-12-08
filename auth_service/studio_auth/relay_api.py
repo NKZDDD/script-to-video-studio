@@ -20,10 +20,13 @@ from fastapi import APIRouter, Request
 from pydantic import Field
 
 from . import quota, relay_diagnostics
+from .billing import relay_result
+from .billing_media import mp4_duration_ms
 from .adapters import _active
 from .admin import Body
 from .provider_routes import approved, enabled, policies, runtime, update_route, update_reference
 from .relay_references import Reference
+from .storage import MAX_VIDEO_BYTES
 from .releases import require_client
 from .service import AuthError, request_application
 
@@ -53,7 +56,14 @@ class Key(Identity):
     field: Literal["api_key", "image_1k_api_key", "image_4k_api_key", "video_api_key"]
 
 
+class VideoPartInfo(Body):
+    mime: Literal["video/mp4", "video/quicktime", "video/webm"]
+    size: int = Field(ge=1, le=MAX_VIDEO_BYTES)
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Start(Key):
+    videos: list[VideoPartInfo] = Field(default_factory=list, max_length=32)
     reference_mode: Literal["auto", "client_native", "client_r2", "server_r2"] = "auto"
     job: Identifier
     kind: Literal["image", "video"]
@@ -66,7 +76,8 @@ class Job(Identity):
 
 
 class Part(Job):
-    offset: int = Field(ge=0, le=MAX_BYTES)
+    offset: int = Field(ge=0, le=MAX_VIDEO_BYTES)
+    video_slot: int | None = Field(default=None, ge=0, lt=32)
     data: str = Field(min_length=1, max_length=4 * ((CHUNK + 2) // 3))
 
 
@@ -214,6 +225,13 @@ def prune(auth, db):
 def start(body: Start, request: Request):
     auth, app, uid = identity(body, request)
     jid = str(body.job)
+    videos = [v.model_dump() for v in body.videos]
+    if videos:
+        from .storage import configuration
+        if body.kind != "video" or body.reference_mode != "server_r2":
+            raise AuthError(422, "reference_mode", "参考视频分块仅用于服务器上传到 R2")
+        if not configuration(auth, uid).get("available"):
+            raise AuthError(403, "storage_denied", "账号未获素材 R2 上传授权")
     with auth.store.connect(write=True) as db:
         prune(auth, db)
         old = db.execute("SELECT * FROM relay_jobs WHERE id=?", (jid,)).fetchone()
@@ -244,6 +262,7 @@ def start(body: Start, request: Request):
                 )
                 != key
                 or old["checksum"] != body.checksum
+                or (old["state"] == "upload" and read_video_manifest(directory(auth) / jid) != videos)
             ):
                 raise AuthError(409, "relay_conflict", "任务编号与之前的请求不匹配")
             return {"state": old["state"]}
@@ -271,8 +290,16 @@ def start(body: Start, request: Request):
             (jid, *key, "upload", body.checksum, auth.now()),
         )
         db.execute("INSERT INTO relay_reference_policy VALUES(?,?)", (jid, mode))
-        (directory(auth) / jid).mkdir(mode=0o700, exist_ok=True)
+        folder = directory(auth) / jid
+        folder.mkdir(mode=0o700, exist_ok=True)
+        if videos:
+            (folder / "ref-video-manifest").write_text(json.dumps(videos), encoding="utf-8")
     return {"state": "upload"}
+
+
+def read_video_manifest(folder):
+    path = folder / "ref-video-manifest"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
 @router.post("/api/v1/auth/relay/part")
@@ -282,13 +309,21 @@ def part(body: Part, request: Request):
         block = base64.b64decode(body.data, validate=True)
     except (ValueError, binascii.Error):
         raise AuthError(422, "invalid_part", "文件分块无效") from None
-    if len(block) > CHUNK or body.offset + len(block) > MAX_BYTES:
+    if not block or len(block) > CHUNK:
         raise AuthError(413, "large_task", "转发任务素材过大")
     with auth.store.connect(write=True) as db:
         row = owned(db, uid, app, body.job)
         if row["state"] != "upload":
             raise AuthError(409, "already_submitted", "该任务已提交")
-        file = directory(auth) / str(body.job) / "payload"
+        folder = directory(auth) / str(body.job)
+        file, limit = folder / "payload", MAX_BYTES
+        if body.video_slot is not None:
+            videos = read_video_manifest(folder)
+            if body.video_slot >= len(videos):
+                raise AuthError(422, "invalid_part", "参考视频编号无效")
+            file, limit = folder / f"ref-video-{body.video_slot}", videos[body.video_slot]["size"]
+        if body.offset + len(block) > limit:
+            raise AuthError(413, "large_task", "转发任务素材超出声明大小")
         with file.open("a+b") as stream:
             size = stream.tell()
             if size == body.offset:
@@ -301,7 +336,7 @@ def part(body: Part, request: Request):
     return {"ok": True}
 
 
-def validate_task(task, row, storage, mode="auto", receipts=None):
+def validate_task(task, row, storage, mode="auto", receipts=None, videos=()):
     keys = {"prompt", "refs", "model", "extra"} | (
         {"size", "n"} if row["kind"] == "image" else {"duration", "ratio", "resolution"}
     )
@@ -371,6 +406,9 @@ def validate_task(task, row, storage, mode="auto", receipts=None):
     for k in keys - {"refs", "prompt", "model"}:
         if k in task:
             safe(task[k])
+    markers = ["relay-video:" + v["digest"] for v in videos]
+    if markers and task.get("extra", {}).get("video_refs") != markers:
+        raise ValueError("video manifest mismatch")
     for k in (
         "audio_refs",
         "video_refs",
@@ -387,6 +425,16 @@ def validate_task(task, row, storage, mode="auto", receipts=None):
     ):
         value = task.get("extra", {}).get(k)
         if value:
+            if k in ("video_refs", "reference_videos", "videos") and "application" in row.keys() and row["application"] == "batch":
+                if mode not in ("client_r2", "server_r2"):
+                    raise AuthError(422, "reference_mode", "该服务商的视频需走 R2，请管理员选择素材上传线路并刷新配置")
+                if mode == "server_r2" and not (k == "video_refs" and markers):
+                    raise AuthError(422, "relay_payload", "服务器上传参考视频需要升级批量客户端")
+                if mode == "client_r2" and not all(isinstance(v, str) and v.startswith("https://")
+                        for v in (value if isinstance(value, list) else [value])):
+                    raise ValueError("expected R2 video URL")
+            if k == "video_refs" and markers:
+                continue
             for item in value if isinstance(value, list) else [value]:
                 asset(item)
     if row["field"] == "image_1k_api_key" and any(
@@ -406,11 +454,13 @@ def run_job(auth, jid, spec, folder):
         pass
     finally:
         try:
+            ms = mp4_duration_ms(folder/'result.mp4') if state=='ready' and spec['kind']=='video' else None
             with auth.store.connect(write=True) as db:
                 db.execute(
                     "UPDATE relay_jobs SET state=?,updated=? WHERE id=?",
                     (state, auth.now(), jid),
                 )
+                relay_result(db, jid, state, ms)
             relay_diagnostics.flush(auth, jid, folder)
             (folder / "payload").unlink(missing_ok=True)
             for ref in folder.glob("ref-*"):
@@ -447,8 +497,28 @@ def submit(body: Job, request: Request):
             with auth.store.connect() as db:
                 mode, receipts = relay_references.load(db, jid)
             task = json.loads(raw)
-            validate_task(task, row, storage, mode, receipts)
+            videos = read_video_manifest(folder)
+            validate_task(task, row, storage, mode, receipts, videos)
             prepared = relay_references.prepare(auth, uid, jid, mode, receipts, task, storage)
+            video_tickets = []
+            for slot, video in enumerate(videos):
+                path = folder / f"ref-video-{slot}"
+                if path.stat().st_size != video["size"]:
+                    raise ValueError("incomplete video")
+                with path.open("rb") as stream:
+                    header = stream.read(32)
+                    if video["mime"] == "video/webm":
+                        valid = header.startswith(bytes.fromhex("1a45dfa3"))
+                    else:
+                        valid = b"ftyp" in header or (video["mime"] == "video/quicktime"
+                            and header[4:8] in (b"moov", b"mdat", b"wide", b"free"))
+                    if not valid:
+                        raise ValueError("invalid video header")
+                    stream.seek(0)
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != video["digest"]:
+                        raise ValueError("video checksum mismatch")
+                video_tickets.append(relay_references.r2_ticket(auth, uid, jid, f"video-{slot}",
+                    video["digest"], video["mime"], video["size"], 3600))
             del raw
         except (ValueError, TypeError, OSError, RecursionError):
             with auth.store.connect() as db:
@@ -482,6 +552,12 @@ def submit(body: Job, request: Request):
             if payload.stat().st_size != size:
                 raise AuthError(409, "invalid_offset", "校验期间任务内容发生变化，请重新检查素材")
             quota.reserve(db, uid, app, jid, auth.now())
+            from . import billing
+            units = task.get("duration") if row["kind"] == "video" else task.get("n", 1)
+            # Old unmetered clients may omit optional duration. Metered clients must quote it.
+            metered = request.headers.get("x-respect-billing") == "1" or billing.wallet(db, uid)['enabled']
+            item = (row["provider"], row["model"], row["kind"], units) if metered and units is not None else None
+            billing.reserve(db, uid, app, jid, auth.now(), item)
             db.execute("DELETE FROM relay_reference_slots WHERE job=?", (jid,))
             db.execute(
                 "UPDATE relay_jobs SET state='running',updated=? WHERE id=?",
@@ -489,7 +565,7 @@ def submit(body: Job, request: Request):
             )
         threading.Thread(
             target=run_job,
-            args=(auth, jid, dict(spec, kind=row["kind"], reference_mode=mode, prepared=prepared), folder),
+            args=(auth, jid, dict(spec, kind=row["kind"], reference_mode=mode, prepared=prepared, video_tickets=video_tickets), folder),
             daemon=True,
         ).start()
         taken = False
@@ -515,11 +591,13 @@ def status(body: Job, request: Request):
             except (OSError, ValueError):
                 finished = None
             if finished in ("ready", "failed"):
+                ms = mp4_duration_ms(result.parent/'result.mp4') if finished=='ready' and row['kind']=='video' else None
                 with auth.store.connect(write=True) as db:
                     db.execute(
                         "UPDATE relay_jobs SET state=?,updated=? WHERE id=? AND state IN ('running','unknown')",
                         (finished, auth.now(), str(body.job)),
                     )
+                    relay_result(db, str(body.job), finished, ms)
                 state = finished
     if state == "running" and row["updated"] < auth.now() - 3700:
         state = "unknown"

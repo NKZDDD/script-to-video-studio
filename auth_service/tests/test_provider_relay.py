@@ -159,6 +159,16 @@ def test_relay_job_survives_route_change_and_duplicate_submission(deployed, kind
     assert reply.json()["rows"] == [{"id": "fixture", "type": "image", "supported_image_sizes": ["4K"]}]
     jid = str(uuid4())
     job = {"job": jid}
+    # One parameterization also exercises an actual wallet through worker completion,
+    # repeated downloads and recovering a completed result after a server restart.
+    funded = kind == 'image' and app == 'batch'
+    if funded:
+        from test_billing import balance, statement
+        assert balance(c, 'customer', 100000).is_success
+        assert post(c, 'billing/prices', dict(provider='julun', model='fixture', kind='image',
+                    rate=15000, expected=None)).is_success
+        assert c.post('/api/v1/auth/quota/reserve', headers=header, json=dict(
+            device_id=DEVICE, event_id=jid, item=dict(provider='julun', model='fixture', kind='image',units=1))).is_success
     raw = json.dumps(
         {"model": "fixture", "prompt": "测试", "refs": ["data:image/png;base64,YQ=="]}
     ).encode()
@@ -204,6 +214,10 @@ def test_relay_job_survives_route_change_and_duplicate_submission(deployed, kind
     with auth.store.connect(write=True) as db:
         db.execute("UPDATE relay_jobs SET state='unknown' WHERE id=?", (jid,))
     assert call("status", job).json()["state"] == "ready"
+    if funded:
+        receipt = statement(c, 'customer')
+        assert receipt['wallet']['balance'] == 85000 and receipt['wallet']['held'] == 0
+        assert [(r['event_id'],r['charged']) for r in receipt['items']] == [(jid,15000)]
     if kind == "image":
         filters = dict(source="relay", kind="provider", usage_event_id=jid, application=app)
         diag = c.get("/admin/api/users/customer/diagnostics", params=filters)

@@ -98,7 +98,7 @@ def owner():
         return _owner
 
 
-def reserve_quota(uid, event_id):
+def reserve_quota(uid, event_id, item=None):
     from .apiutil import ApiError, TASK_FATAL
     from .studio_login import LoginRequired
     with _lock:
@@ -107,6 +107,8 @@ def reserve_quota(uid, event_id):
             raise ApiError('账号已变化，请登录原账号后再提交', kind=TASK_FATAL)
     if getattr(manager, 'quota_protocol', False):
         try:
+            if getattr(manager, 'billing_protocol', False):
+                return manager.reserve_quota(uid, event_id, item)
             manager.reserve_quota(uid, event_id)
         except LoginRequired as exc:
             raise ApiError(str(exc), kind=TASK_FATAL, err_code=exc.code) from None

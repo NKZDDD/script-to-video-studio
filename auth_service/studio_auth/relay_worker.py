@@ -119,7 +119,7 @@ def execute(body, root, folder):
             raise
 
 
-def prepare_references(body, payload, provider):
+def prepare_references(body, payload, provider, folder=None):
     kind = body["kind"]
     mode = body.get("reference_mode", "auto")
     prepared = body.get("prepared", {})
@@ -127,6 +127,13 @@ def prepare_references(body, payload, provider):
         raise ValueError("Model cannot accept storage URLs")
     if mode != "auto":
         import requests
+        for slot, ticket in enumerate(body.get("video_tickets", [])):
+            with (folder / f"ref-video-{slot}").open("rb") as stream:
+                with requests.put(ticket["upload_url"], headers=ticket["headers"], data=stream,
+                                  timeout=(180, 180), allow_redirects=False) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ValueError(f"R2 video upload returned HTTP {response.status_code}")
+            payload["extra"]["video_refs"][slot] = ticket["url"]
         for i, ref in enumerate(payload.get("refs", [])):
             item = prepared.get(str(i))
             if item:
@@ -184,7 +191,7 @@ def run_adapter(body, root, folder, trace=None, uploads=None):
     payload = json.loads((folder / "payload").read_bytes())
     kind = body["kind"]
     try:
-        prepare_references(body, payload, provider)
+        prepare_references(body, payload, provider, folder)
     except Exception as exc:
         # No generation request has been issued during ticket resolution or the R2 PUT.
         exc.provider_task_failed = True

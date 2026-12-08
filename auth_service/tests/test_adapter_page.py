@@ -50,7 +50,13 @@ def test_provider_page_layout_and_routes():
         provider.select_option("julun")
         pw.expect(f.locator("[data-route-state]")).to_contain_text("直连")
         f.locator("[name=model]").fill("model-one")
+        pw.expect(f.locator("[data-video-route]")).to_contain_text("该服务商的视频需走 R2")
+        pw.expect(f.locator("[name=mode]")).to_have_value("auto")
+        assert data["reference_routes"] == []
+        f.locator("[name=mode]").select_option("server_r2")
+        pw.expect(f.locator("[data-video-route]")).to_contain_text("服务器")
         f.locator("[name=mode]").select_option("client_r2")
+        pw.expect(f.locator("[data-video-route]")).to_contain_text("客户机")
         f.get_by_role("button").click()
         pw.expect(page.locator("[data-adapter-message]")).to_contain_text("已保存")
         assert data["reference_routes"] == [dict(application="studio", provider="julun",

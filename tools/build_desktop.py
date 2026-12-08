@@ -113,7 +113,7 @@ out = COLLECT(gui, cli, a.binaries, a.datas, name='Respect-Studio')
                "url": "https://login.respect.chat/downloads/" + output.name,
                "sha256": checksum, "bytes": output.stat().st_size,
                "build_sha256": build_hash, "mandatory": False,
-               "notes": "支持按后台策略由客户机上传转发任务的参考图，支持 CY 豆包临时存储和兼容模型的素材 R2。"}
+               "notes": "支持团队余额与员工专属余额。提交前预留费用，余额不足时提示。图片按张、视频按成片秒数结算，同一任务重新下载只计费一次。"}
     (build / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding="utf-8")
     output.with_suffix(".exe.sha256").write_text(checksum + "  " + output.name + "\n", encoding="ascii")
     print(json.dumps(release, ensure_ascii=False))

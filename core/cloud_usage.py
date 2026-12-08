@@ -59,6 +59,9 @@ def begin():
     if not ctx:
         return
     if ctx.get('event'):
+        if ctx['event']['status'] in ('unknown', 'pending', 'submitted'):
+            from .apiutil import ApiError, TASK_FATAL
+            raise ApiError('上次提交尚待核对，请按原任务取回结果', kind=TASK_FATAL, err_code='submit_uncertain')
         note('failed')  # The preceding attempt was retried before a task ID was obtained.
     now = int(time.time())
     e = dict(event_id=str(uuid.uuid4()), sequence=1, provider=ctx['provider'][:64], model=ctx['model'][:200],
@@ -67,7 +70,10 @@ def begin():
              task_id='', status='attempted', resumed=False, started_at=now, updated_at=now)
     from . import cloud_config
     try:
-        cloud_config.reserve_quota(ctx['owner'], e['event_id'])
+        item = dict(provider=e['provider'], model=e['model'], kind=e['kind'], units=ctx['units'])
+        ctx['billing'] = cloud_config.reserve_quota(ctx['owner'], e['event_id'], item)
+        if ctx['billing'] and e['kind']=='video':
+            e['output_ms'] = None
     except Exception as exc:
         if getattr(exc, 'err_code', '') in ('auth_unavailable', 'quota_unavailable'):
             # The reservation reply may have been lost. No upstream submission occurred.
@@ -95,12 +101,14 @@ def tracked(fn):
             from . import cloud_config
             if not rec and cloud_config.owner():
                 raise ApiError('旧任务缺少额度归属，请在当前账号重新建立任务再提交', kind=TASK_FATAL)
-            meta = {k: v for k, v in meta.items() if k not in ('_usage', '_usage_kind')}
+            meta = {k: v for k, v in meta.items() if k not in ('_usage', '_usage_kind', '_usage_seconds')}
             return fn(pj, task, out, prov, rec, meta=meta, **kw)
         if saved.get('owner') and saved['owner'] != uid:
             raise ApiError('该任务属于另一个 Studio 账号，请切回原账号取回；不会重新生成', kind=TASK_FATAL)
         ctx = dict(assignment, provider=meta.get('provider', ''), model=meta.get('model', ''),
-                   kind='video' if meta.get('_usage_kind') == 'video' else 'image')
+                   kind='video' if meta.get('_usage_kind') == 'video' else 'image',
+                   units=meta.get('_usage_seconds') if meta.get('_usage_kind')=='video' else 1)
+        meta = {k: v for k, v in meta.items() if k != '_usage_seconds'}
         if rec:
             ctx['event'] = saved.get('event')
             if ctx['event']:
@@ -122,16 +130,25 @@ def tracked(fn):
                 # Preserve identity for another restart even when a custom resume never calls remember().
                 submitted.update_usage(pj.root, task['output'], reference())
             result = fn(pj, task, out, prov, rec, meta=meta, **kw)
+            if 'output_ms' in (ctx.get('event') or {}):
+                from .billing_media import mp4_duration_ms
+                ctx['event']['output_ms'] = mp4_duration_ms(out) or ctx['event']['output_ms']
             note('completed')
             return result
         except Exception as exc:
             from . import submitted
             pending = submitted.load(pj.root, task['output'])
             code = getattr(exc, 'err_code', '')
-            if pending or code in ('result_download_failed', 'result_invalid'):
+            if pending or code in ('result_download_failed', 'result_invalid', 'submitted_pending'):
                 note('pending')
             else:
-                note('unknown' if code == 'submit_uncertain' else 'failed')
+                http_status = getattr(exc, 'status', 0) or 0
+                rejected = (isinstance(http_status, int) and 400 <= http_status < 500
+                            and http_status not in (408, 409, 425))
+                definite = rejected or code in ('relay_not_submitted', 'provider_task_failed', 'upstream_rejected')
+                definite = definite or getattr(exc, 'provider_task_failed', False) or getattr(exc, 'not_submitted', False)
+                uncertain = code == 'submit_uncertain' or (ctx.get('billing') and not definite)
+                note('unknown' if uncertain else 'failed')
             raise
         finally:
             _current.reset(token)

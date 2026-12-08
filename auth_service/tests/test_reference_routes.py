@@ -10,6 +10,73 @@ from test_provider_relay import client, deployed
 from test_provisioning import DEVICE, verify
 
 
+def test_local_video_requires_admin_r2_and_server_streams_verified_file(deployed, monkeypatch):
+    import threading
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import requests
+    from studio_auth.relay_worker import prepare_references
+
+    c, auth, route = deployed
+    assert post(c, "adapters/route", route).status_code == 200
+    h = dict(client(c, "customer", "batch"), **{"X-Respect-Relay":"1", "X-Respect-Reference-Routing":"1"})
+    _, _, kid, rev, field, *_ = verify(c, h).json()["provider_config"]["julun"]["api_key"].split("|")
+    jid = str(uuid4())
+    def call(action, **fields):
+        return c.post("/api/v1/auth/relay/" + action, headers=h, json=dict(device_id=DEVICE, job=jid, **fields))
+    storage = dict(endpoint="https://example.r2.cloudflarestorage.com", bucket="fixtures",
+                   public_base_url="https://assets.example.com", prefix="refs", enabled=True,
+                   access_key="fixture", secret_key="fixture")
+    assert post(c, "storage", storage).status_code == 200
+    assert post(c, "adapters/reference-route", dict(route, model="fixture", mode="server_r2")).status_code == 200
+    content = bytes(4) + b"ftypisom" + bytes(relay_api.CHUNK)
+    digest = hashlib.sha256(content).hexdigest()
+    raw = json.dumps(dict(model="fixture", prompt="demo", extra={"video_refs":["relay-video:"+digest]})).encode()
+    start = dict(provider="julun", key_id=kid, revision=rev, field=field, model="fixture", kind="video",
+                 reference_mode="server_r2", checksum=hashlib.sha256(raw).hexdigest(),
+                 videos=[dict(mime="video/mp4", size=len(content), digest=digest)])
+    assert call("open", **start).status_code == 403
+    assert post(c, "users/customer/storage", {"enabled":True}).status_code == 200
+    assert call("open", **start).status_code == 200
+    def part(data, **fields):
+        return call("part", data=base64.b64encode(data).decode(), **fields)
+    assert part(raw, offset=0).status_code == 200
+    assert part(b"x", offset=0, video_slot=1).status_code == 422
+    assert part(content[:relay_api.CHUNK], offset=0, video_slot=0).status_code == 200
+    assert call("submit").status_code == 422
+    assert part(content[relay_api.CHUNK:], offset=relay_api.CHUNK, video_slot=0).status_code == 200
+    monkeypatch.setattr(relay_references.storage, "sign", lambda *args:"https://put.example/upload")
+    uploaded = []
+    def put(url, **options):
+        uploaded.append((url, options["data"].read()))
+        return nullcontext(SimpleNamespace(status_code=200))
+    monkeypatch.setattr(requests, "put", put)
+    finished = threading.Event()
+    def run(spec, folder, progress):
+        task = json.loads(raw)
+        prepare_references(spec, task, SimpleNamespace(), folder)
+        assert task["extra"]["video_refs"][0].startswith("https://assets.example.com/refs/")
+        finished.set()
+        return {"state":"ready"}
+    monkeypatch.setattr(relay_api, "launch", run)
+    assert call("submit").status_code == 200
+    assert finished.wait(5)
+    assert uploaded == [("https://put.example/upload", content)]
+
+
+@pytest.mark.parametrize("mode", ["auto", "client_native"])
+def test_batch_unconfigured_video_route_rejects_before_generation(mode):
+    from studio_auth.service import AuthError
+    store = dict(available=True, public_base_url="https://r2.example", prefix="account")
+    task = dict(model="fixture", prompt="test", extra={"video_refs":["https://r2.example/account/test.mp4"]})
+    row = dict(model="fixture", kind="video", application="batch", field="api_key")
+    with pytest.raises(AuthError) as rejected:
+        relay_api.validate_task(task, row, store, mode)
+    assert rejected.value.code == "reference_mode"
+    relay_api.validate_task(task, row, store, "client_r2")
+    relay_api.validate_task(dict(task, extra={}), row, store, mode)
+
+
 @pytest.mark.parametrize("app", ["batch", "studio"])
 def test_client_r2_reference_grant_is_owner_job_and_model_bound(deployed, monkeypatch, app):
     c, auth, route = deployed

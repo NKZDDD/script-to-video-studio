@@ -18,13 +18,13 @@
    ${selector(p,'batch','批量创作')}${selector(p,'studio','Studio')}</tr>`).join('');
   const options=active.providers.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   const labels={auto:'沿用适配器默认方式', client_native:'客户机 → 服务商临时存储',client_r2:'客户机 → 自有素材 R2',server_r2:'服务器 → 自有素材 R2'};
-  const editor=options?`<section class="r2-group"><h3>转发任务的参考图上传</h3>
+  const editor=options?`<section class="r2-group"><h3>转发任务的参考素材上传</h3>
     <form data-ref-form><label>应用<select name="application"><option value="batch">批量创作</option><option value="studio">Studio</option></select></label>
     <label>服务商<select name="provider">${options}</select></label>
     <label>模型 ID<input name="model" required maxlength="200" list="known-ref-models" placeholder="填写完整模型 ID"><datalist id="known-ref-models"></datalist></label>
     <label>上传位置与目的地<select name="mode">${Object.entries(labels).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
-    <p class="route-state" data-route-state></p><button type="submit" class="primary">保存参考图线路</button></form>
-    <p class="help">CY 豆包可由客户机上传到服务商；自有 R2 适用于能接收公网图片链接的模型，需要账号的素材 R2 授权。选默认方式可移除该模型的设置。</p>
+    <p class="route-state" data-route-state></p><p data-video-route role="status"></p><button type="submit" class="primary">保存素材线路</button></form>
+    <p class="help">参考图和本地参考视频共用此设置。使用自有 R2 需要账号具备素材 R2 上传授权。</p>
     ${rules.length?`<ul>${rules.map(r=>`<li>${r.application==='studio'?'Studio':'批量创作'} · ${esc(r.provider)} · ${esc(r.model)} · ${esc(labels[r.mode])}</li>`).join('')}</ul>`:''}</section>`:'';
   return `${editor}<section class="r2-group"><h3>服务商连接方式</h3><p>修改后自动保存。客户端刷新配置后，新任务使用所选线路。旧版需升级才能使用已开启转发的服务商。</p>
    <div class="route-list"><table><thead><tr><th>服务商</th><th>批量创作</th><th>Studio</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
@@ -47,6 +47,14 @@
     f.provider.value=selection.provider;f.model.value=selection.model;
    }
    const rules=d.reference_routes||[];
+   function showVideoRoute(){
+    const target=refForm.querySelector('[data-video-route]');
+    target.hidden=f.provider.value==='cangyuan'&&f.model.value.trim()==='doubao-seedream-5-5-261028';
+    target.textContent=f.mode.value==='client_r2'?'参考视频由客户机上传到自有 R2。':
+     f.mode.value==='server_r2'?'参考视频经转发服务器上传到自有 R2，占用服务器出口带宽。':
+     '该服务商的视频需走 R2。需要使用本地参考视频时，请选择 R2 线路并保存。';
+   }
+   f.mode.onchange=showVideoRoute;
    function showPolicy(){
     const application=f.application.value,provider=f.provider.value,model=f.model.value.trim();
     selection={application,provider,model};
@@ -56,8 +64,9 @@
      option.disabled=option.value==='client_native'?!native:native&&option.value!=='auto';
     }
     f.mode.value=selected?.mode||'auto';
+    showVideoRoute();
     const relay=d.routes.some(r=>r.application===application&&r.provider===provider);
-    refForm.querySelector('[data-route-state]').textContent=relay?'当前使用服务器转发，保存并刷新客户端后对新任务生效。':'当前使用客户端直连。可预设参考图线路，切换到服务器转发后生效。';
+    refForm.querySelector('[data-route-state]').textContent=relay?'当前使用服务器转发，保存并刷新客户端后对新任务生效。':'当前使用客户端直连。可预设素材线路，切换到服务器转发后生效。';
    }
    function updateModels(){
     const models=new Set(rules.filter(r=>r.provider===f.provider.value).map(r=>r.model));
@@ -75,7 +84,7 @@
     const submit=refForm.querySelector('button');submit.disabled=true;
     try{
      await api('adapters/reference-route',{application,provider,model:refForm.elements.model.value.trim(),mode:refForm.elements.mode.value,sha256:d.active});
-     await render('参考图线路已保存。');
+     await render('参考素材线路已保存。');
     }catch(e){error(e);}finally{submit.disabled=false;}
    };
   }

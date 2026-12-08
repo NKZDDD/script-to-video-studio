@@ -142,6 +142,8 @@ class Store:
             db.executescript(ROUTE_SCHEMA)
             from .quota import SCHEMA as QUOTA_SCHEMA
             db.executescript(QUOTA_SCHEMA)
+            from .billing import SCHEMA as BILLING_SCHEMA
+            db.executescript(BILLING_SCHEMA)
             from .diagnostics import SCHEMA as DIAGNOSTIC_SCHEMA
             db.executescript(DIAGNOSTIC_SCHEMA)
             from .client_reports import SCHEMA as REPORT_SCHEMA

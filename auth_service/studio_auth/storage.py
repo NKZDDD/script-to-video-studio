@@ -16,10 +16,12 @@ from .service import AuthError, request_application
 
 router = APIRouter()
 MAX_BYTES = 25 * 1024 * 1024
+MAX_VIDEO_BYTES = 200 * 1024 * 1024
+VIDEO_TYPES = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"}
 TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif",
          "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a",
          "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg",
-         "audio/flac": ".flac", "audio/x-flac": ".flac", "audio/aac": ".aac", "text/plain": ".txt"}
+         "audio/flac": ".flac", "audio/x-flac": ".flac", "audio/aac": ".aac", "text/plain": ".txt", **VIDEO_TYPES}
 
 
 class StorageSettings(Body):
@@ -78,7 +80,8 @@ def configuration(auth, uid):
     return {"assigned": True, "available": enabled and bool(cfg), "revision": revision,
             "endpoint": cfg.get("endpoint", ""), "bucket": cfg.get("bucket", ""),
             "public_base_url": cfg.get("public_base_url", ""),
-            "prefix": f"{cfg.get('prefix', 'studio-references')}/{uid}/{revision}", "max_bytes": MAX_BYTES}
+            "prefix": f"{cfg.get('prefix', 'studio-references')}/{uid}/{revision}", "max_bytes": MAX_BYTES,
+            "max_video_bytes": MAX_VIDEO_BYTES, "relay_video_parts": True}
 
 
 @router.get("/admin/storage.js")
@@ -152,7 +155,7 @@ class Upload(Body):
     device_id: str = Field(min_length=16, max_length=128)
     revision: str = Field(pattern=r"^[a-f0-9]{32}$")
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    bytes: int = Field(ge=1, le=MAX_BYTES, strict=True)
+    bytes: int = Field(ge=1, le=MAX_VIDEO_BYTES, strict=True)
     content_type: str = Field(max_length=80)
 
 
@@ -177,8 +180,13 @@ def upload_ticket(body: Upload, request: Request, authorization: str = Header(de
     result = auth.verify(parts[1], body.device_id, request_application(request))
     uid, now = result["user"]["id"], auth.now()
     auth.rate([("r2-sign:"+uid, 3000)])
-    if body.content_type not in TYPES or (body.content_type == "text/plain" and body.bytes > 1024):
-        raise AuthError(422, "storage_type_invalid", "只支持参考图片、参考音频和小型连接测试")
+    if body.content_type not in TYPES:
+        raise AuthError(422, "storage_type_invalid", "上传格式不支持")
+    limit = MAX_VIDEO_BYTES if body.content_type in VIDEO_TYPES else MAX_BYTES
+    if body.content_type == "text/plain":
+        limit = 1024
+    if body.bytes > limit:
+        raise AuthError(422, "storage_size_invalid", "文件超过该类型的上传大小限制")
     with auth.store.connect() as db:
         cfg, revision, enabled = _load(db)
         grant = db.execute("SELECT enabled FROM user_r2 WHERE user_id=?", (uid,)).fetchone()

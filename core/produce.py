@@ -1204,7 +1204,7 @@ def make_video_worker(pj: Project, provider_cfg: dict,
             raise ApiError(f"原任务 {rec['task_id']} 的账号不可用，请恢复原账号或手动放弃任务。",
                            kind=TASK_FATAL, err_code="submitted_pending")
         track = {"provider": pid, "model": model, "identity": ident,
-                 '_usage': provider_cfg.get('_usage', {}), '_usage_kind': 'video'}
+                 '_usage': provider_cfg.get('_usage', {}), '_usage_kind': 'video', '_usage_seconds': int(p.get('duration', 15))}
 
         acct_label = ""
         if pool is None:

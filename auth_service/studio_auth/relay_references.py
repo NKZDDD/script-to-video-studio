@@ -43,8 +43,11 @@ def r2_ticket(auth, uid, jid, slot, digest, mime, count, lifetime):
         grant = db.execute("SELECT enabled FROM user_r2 WHERE user_id=?", (uid,)).fetchone()
     if not enabled or not grant or not grant[0]:
         raise AuthError(403, "storage_denied", "请先为该账号开启素材 R2 上传授权")
-    if mime not in storage.TYPES or not mime.startswith("image/") or not 0 < count <= storage.MAX_BYTES:
-        raise AuthError(422, "reference_type", "图片格式或大小超出素材 R2 限制")
+    video = isinstance(slot, str) and slot.startswith("video-")
+    supported = mime in storage.VIDEO_TYPES if video else mime.startswith("image/") and mime in storage.TYPES
+    limit = storage.MAX_VIDEO_BYTES if video else storage.MAX_BYTES
+    if not supported or not 0 < count <= limit:
+        raise AuthError(422, "reference_type", "参考素材格式或大小超出素材 R2 限制")
     key = f"{cfg['prefix']}/{uid}/{rev}/{jid}/{slot}-{digest}{storage.TYPES[mime]}"
     try:
         put = storage.sign(cfg, key, SimpleNamespace(bytes=count, content_type=mime), lifetime)

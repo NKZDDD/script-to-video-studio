@@ -106,6 +106,27 @@ def test_usage_attempt_retry_resume_and_account_binding(cloud):
         resume(pj,task,'',None,rec,meta={**meta,'_usage':{**meta['_usage'],'owner':'user-b'}})
 
 
+def test_video_wallet_reserves_requested_seconds_and_reports_measured_result(cloud, monkeypatch):
+    root, _ = cloud
+    reserved = []
+    def authorize(owner, event_id, item):
+        reserved.append((event_id, item))
+        return True
+    monkeypatch.setattr(C, 'reserve_quota', authorize)
+    from core import billing_media
+    monkeypatch.setattr(billing_media, 'mp4_duration_ms', lambda path: 8500)
+    task = dict(output='video.mp4', key='SEG')
+    meta = dict(provider='demo', model='test', _usage_kind='video', _usage_seconds=10,
+                _usage=dict(owner='user-a', source='managed'))
+    @U.tracked
+    def generate(pj, task, out, prov, rec, *, meta):
+        U.begin()
+    generate(Project(str(root)), task, root/'video.mp4', None, None, meta=meta)
+    [event] = U.pending('user-a')
+    assert reserved == [(event['event_id'],dict(provider='demo',model='test',kind='video',units=10))]
+    assert event['status']=='completed' and event['output_ms']==8500
+
+
 def test_usage_ack_does_not_erase_newer_state_and_old_recovery_is_separate(cloud):
     root,m=cloud
     pj=Project(str(root/'project'));task={'output':'out.mp4','key':'SEG01'}

@@ -31,3 +31,11 @@
 #request-diagnostics .production-detail td{font-weight:400;max-width:none;background:#f7f9fc;padding:12px 20px}
 #request-diagnostics .production-detail summary{cursor:pointer;font-weight:600}
 #request-diagnostics .production-detail details[open] div{margin-top:6px}
+
+#billing-panel{width:min(1100px,96vw)}
+#billing-error{color:#ad3028}
+#billing-content .money-controls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:18px 0}
+#billing-content .money-controls label{margin:0;max-width:100%}
+#billing-content .money-scroll{overflow:auto;max-height:48vh}
+#billing-content .money-scroll td{overflow-wrap:anywhere;min-width:0}
+#billing-content .money-scroll th,#billing-content .money-scroll td{padding:9px 12px}

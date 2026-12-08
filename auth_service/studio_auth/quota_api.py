@@ -12,9 +12,17 @@ from .service import AuthError, request_application
 router = APIRouter()
 
 
+class BillableItem(Body):
+    provider: str = Field(min_length=1, max_length=64)
+    model: str = Field(max_length=200)
+    kind: Literal['image','video']
+    units: int = Field(ge=1, le=86400)
+
+
 class Reservation(Body):
     device_id: str = Field(min_length=16, max_length=128)
     event_id: str = Field(pattern=r'^[a-f0-9-]{36}$')
+    item: BillableItem | None = None
 
 
 class Adjustment(Body):
@@ -35,6 +43,9 @@ def reserve(body: Reservation, request: Request, authorization: str = Header(def
     user = auth.verify(token, body.device_id, app)['user']['id']
     with auth.store.connect(write=True) as db:
         quota.reserve(db, user, app, body.event_id, auth.now())
+        from . import billing
+        i = body.item
+        billing.reserve(db, user, app, body.event_id, auth.now(), (i.provider,i.model,i.kind,i.units) if i else None)
     return {'reserved': True, 'event_id': body.event_id}
 
 

@@ -151,6 +151,8 @@ def reserve(db, uid, application, event_id, now):
 
 
 def reconcile(db, uid, event_id):
+    from . import billing
+    billing.reconcile(db, uid, event_id)
     attempt = db.execute("SELECT owner,cycle,application FROM quota_attempts WHERE user_id=? AND event_id=? AND state='held'",
                          (uid, event_id)).fetchone()
     if not attempt:

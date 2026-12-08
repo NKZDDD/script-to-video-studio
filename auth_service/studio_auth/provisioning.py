@@ -117,6 +117,7 @@ class Usage(Body):
     task_id: str = Field(default='', max_length=200)
     status: Literal['attempted', 'submitted', 'completed', 'failed', 'pending', 'unknown']
     resumed: bool = False
+    output_ms: int | None = Field(default=None, ge=1, le=86400000)
     started_at: int = Field(ge=0, le=253402300799)
     updated_at: int = Field(ge=0, le=253402300799)
 
@@ -144,6 +145,8 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
             payload['application'] = application
             if old:
                 previous = json.loads(old['payload'])
+                if previous.get('output_ms') and not payload.get('output_ms'):
+                    payload['output_ms'] = previous['output_ms']
                 if previous.get('application', application) != application:
                     raise AuthError(409, 'usage_conflict', '用量记录所属应用不匹配')
                 if any(previous.get(k, '') != payload[k] for k in ('provider', 'model', 'kind', 'source', 'assignment_id', 'key_id', 'key_name', 'started_at', 'resumed')):
@@ -192,7 +195,7 @@ def usage(name: str, request: Request, page: int = 1, provider: str = '', source
                           ' ORDER BY received_at DESC,event_id LIMIT ? OFFSET ?',
                           args + [10000 if export else 50, 0 if export else (page-1)*50]).fetchall()
     # Legacy reports have no Key identity; do not infer one.
-    events = [{'key_id': '', 'key_name': '', 'application': '', **json.loads(r['payload']),
+    events = [{'key_id': '', 'key_name': '', 'application': '', 'output_ms': None, **json.loads(r['payload']),
                'received_at': r['received_at'], 'reported_status': r['reported_status'],
                'status': r['status'], 'execution_failed': bool(r['execution_failed'])} for r in rows]
     if export:

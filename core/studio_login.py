@@ -39,6 +39,7 @@ class LoginManager:
         self.generation = 0
         self.tokens = None
         self.quota_protocol = False
+        self.billing_protocol = False
         self.user = None
         self.local_session = ""
         self.checked_until = 0
@@ -64,6 +65,7 @@ class LoginManager:
 
     def _post(self, action, body, access=None):
         headers = {"Content-Type": "application/json", "Accept": "application/json", "X-Respect-Quota": "1"}
+        headers['X-Respect-Billing'] = '1'
         headers["X-Respect-Relay"] = "1"
         headers["X-Respect-Reference-Routing"] = "1"
         if action.startswith("relay/") or action in ("login", "verify", "refresh", "storage/sign", "adapters", "quota/reserve"):
@@ -237,6 +239,7 @@ class LoginManager:
                 self._current(generation)
                 self.user = user
                 self.quota_protocol = data.get('quota_protocol') == 1
+                self.billing_protocol = data.get('billing_protocol') == 1
                 self.checked_until = time.monotonic() + 60
                 self.last_error, self.retry_at = None, 0
             if user.get('id'):
@@ -248,10 +251,14 @@ class LoginManager:
     def storage_ticket(self, body, owner):
         return self._account_request('storage/sign', body, owner)
 
-    def reserve_quota(self, owner, event_id):
-        result = self._account_request('quota/reserve', {'event_id': event_id}, owner)
+    def reserve_quota(self, owner, event_id, item=None):
+        body = {'event_id': event_id}
+        if self.billing_protocol:
+            body['item'] = item
+        result = self._account_request('quota/reserve', body, owner)
         if result.get('reserved') is not True or result.get('event_id') != event_id:
             raise LoginRequired('quota_unavailable', '服务端未确认生成额度，任务尚未提交', 503)
+        return self.billing_protocol
 
     def _account_request(self, action, body, owner):
         for attempt in range(2):

@@ -1,3 +1,3 @@
 """Online account verification, credential provisioning and usage reconciliation."""
 
-__version__ = "1.19.1"
+__version__ = "1.20.0"

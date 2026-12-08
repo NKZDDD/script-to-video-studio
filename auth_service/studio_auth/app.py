@@ -153,6 +153,8 @@ def create_app(settings=None, *, clock=None):
     app.include_router(team_router)
     from .quota_api import router as quota_router
     app.include_router(quota_router)
+    from .billing_api import router as billing_router
+    app.include_router(billing_router)
     from .task_center import router as tasks_router
     app.include_router(tasks_router)
     from .provisioning import router as provisioning_router
@@ -225,6 +227,7 @@ def create_app(settings=None, *, clock=None):
             raise AuthError(401, "invalid_session", "请先登录")
         result = request.app.state.auth.verify(parts[1], body.device_id, request_application(request))
         result['quota_protocol'] = 1
+        result['billing_protocol'] = 1
         if request.headers.get('x-respect-quota') != '1':
             from .quota import balance
             auth = request.app.state.auth
@@ -237,6 +240,12 @@ def create_app(settings=None, *, clock=None):
         from .provider_routes import enabled, client_configuration, policies
         uid = result['user']['id']
         with request.app.state.auth.store.connect() as db:
+            # Clients with the quota protocol still pass through the submission gate.
+            # Let them sign in to retrieve work submitted before the wallet was enabled.
+            if request.headers.get('x-respect-billing') != '1' and request.headers.get('x-respect-quota') != '1':
+                from .billing import wallet
+                if wallet(db, uid)['enabled']:
+                    raise AuthError(426, 'billing_client_required', '此账号已开启余额计费，请升级客户端')
             routed = enabled(db, request_application(request))
             rules = policies(db, request_application(request)) if request.headers.get("x-respect-reference-routing") == "1" else {}
         supported = request.headers.get('x-respect-relay') == '1'

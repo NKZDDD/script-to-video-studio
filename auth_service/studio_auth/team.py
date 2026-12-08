@@ -62,6 +62,8 @@ def set_owner(name: str, body: Ownership, request: Request):
             return {'owner': new}
         from .quota import owner_of, policy, write_policy
         old_root = owner_of(db, child['id'])
+        from . import billing
+        billing.change_owner(db, child['id'], old_root, new)
         db.execute('DELETE FROM quota_shares WHERE child=?', (child['id'],))
         if new:
             owner = ownership(db, new)
