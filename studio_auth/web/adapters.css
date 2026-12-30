@@ -1,0 +1,37 @@
+#adapter-manager small,#adapter-manager details p{overflow-wrap:anywhere}
+#adapter-manager .adapter-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+#adapter-manager [role=tablist]{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:8px;margin:16px 0}
+#adapter-manager [data-adapter-message]:empty{display:none}
+#adapter-manager [data-adapter-message][data-error=true]{color:#b42318}
+#adapter-manager .route-state{grid-column:1/-1;margin:0;color:#53647a}
+#adapter-manager section[hidden]{display:none}
+#adapter-manager .route-list{overflow-x:auto}
+#adapter-manager .route-list table{width:100%;border-collapse:collapse}
+#adapter-manager .route-list :is(td,th){padding:10px 6px;text-align:left}
+#adapter-manager .route-list small{display:block;color:#626879;font-weight:normal}
+#adapter-manager .route-list select{min-width:8em;max-width:100%}
+
+#adapter-manager [data-ref-form] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+#adapter-manager [data-ref-form] label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+#adapter-manager [data-ref-form] :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+}
+#adapter-manager [data-ref-form] button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+@media(max-width:650px){
+  #adapter-manager [data-ref-form]{grid-template-columns:minmax(0,1fr)}
+  #adapter-manager .route-list table{min-width:32rem}
+}
