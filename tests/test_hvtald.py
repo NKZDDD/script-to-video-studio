@@ -83,10 +83,10 @@ class HvtaldTests(unittest.TestCase):
         self.assertEqual(len(aid), 24)
         self.assertTrue(aid.isalpha() and aid.islower())
 
-    def test_refs_capped_at_nine(self):
+    def test_all_fifteen_refs_sent(self):
         p = HvtaldProvider(api_key=FULL)
         b = p.build_body(VideoTask(prompt="x", refs=[f"https://cdn/{i}.png" for i in range(15)]))
-        self.assertEqual(len(b["imgs"]), MAX_REFS)
+        self.assertEqual(len(b["imgs"]), 15)
 
     def test_local_refs_rejected_before_paying(self):
         p = HvtaldProvider(api_key=FULL)

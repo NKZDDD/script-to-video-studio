@@ -100,6 +100,8 @@ class ZhiProvider(Provider):
             "default_base_url": self.default_base_url,
             "supports": list(self.supports),
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
+                "supports_video_refs": True,
                 "supports_audio_refs": True,
                 "models": [],              # 动态：按账号分配，见 note
                 "default_model": "",
@@ -130,17 +132,29 @@ class ZhiProvider(Provider):
         }
 
     # ------------------------------------------------------------ 模型清单
+    refresh_bound_capabilities = True
+
+    def catalog_rows(self) -> list:
+        # 图、视频都使用数字编号，保留账号实际返回的类型，不能按编号猜用途。
+        data = self.session.request("GET", "/api/v1/available-models", retries=1, timeout=30)
+        rows = data if isinstance(data, list) else ((data or {}).get("data") or [])
+        result = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("id") is None:
+                continue
+            item = dict(row, id=str(row["id"]))
+            if not item.get("type") and row.get("capability") in ("image", "video"):
+                item["type"] = row["capability"]
+            result.append(item)
+        return result
+
     def list_models(self) -> list:
         """拉**你账号里**分配到的模型（数字 ID 字符串，图和视频混在一起）。
 
         这家的模型不是全局的 —— 账号 A 有 37、账号 B 未必。所以启动前的
         模型校验靠这里：填的 ID 不在你账号里，跑之前就会拦下。
         """
-        data = self.session.request("GET", "/api/v1/available-models",
-                                    retries=1, timeout=30)
-        rows = data if isinstance(data, list) else ((data or {}).get("data") or [])
-        return sorted(str(m.get("id")) for m in rows
-                      if isinstance(m, dict) and m.get("id") is not None)
+        return sorted(m["id"] for m in self.catalog_rows())
 
     # ---------------------------------------------------------------- video
     def build_video_body(self, task: VideoTask) -> dict:

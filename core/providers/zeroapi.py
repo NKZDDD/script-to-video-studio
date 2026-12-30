@@ -89,6 +89,7 @@ class ZeroApiProvider(Provider):
                 "notes": "异步出图，自动轮询。接了参考图会改走 /v1/images/edits。",
             },
             "video": {
+                "reference_media_types": ['image'],
                 "models": I2V_MODELS + SORA_MODELS + SD2_MODELS,
                 "default_model": "seedance_2_fast_480p",
                 "ratios": RATIOS,
@@ -143,7 +144,7 @@ class ZeroApiProvider(Provider):
                        cancel: Optional[Callable] = None,
                        poll_interval: int = 10, poll_timeout: int = 2400) -> dict:
         model = task.model or "seedance_2_fast_480p"
-        refs = list(task.refs or [])[:9]
+        refs = list(task.refs or [])
         ratio = _ratio_of(task.ratio) or "9:16"
         dur = int(task.duration or 10)
 

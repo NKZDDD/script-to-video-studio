@@ -103,7 +103,7 @@ def self_check(body: dict) -> list:
 
 
 def fit_video(body: dict, log=print) -> dict:
-    """补齐请求体：参考图裁到上限、缺图报错。
+    """补齐请求体：保留参考图，验证必需的首尾帧和缺失素材。
 
     **出片秒数不再吸附档位** —— 用户选 30 秒就发 30 秒，本地档位表会过期，
     真超范围交给服务端拒绝。参考图的约束照旧处理。
@@ -122,7 +122,6 @@ def fit_video(body: dict, log=print) -> dict:
     body["seconds"] = sec if model.startswith("sd") else str(sec)
 
     imgs = body.get("images") or []
-    cap = spec["max_images"]
     if spec.get("ref_mode") and imgs:
         extra = body.setdefault("extra", {})
         mode = str(extra.get("reference_mode") or "").strip().lower()
@@ -131,11 +130,8 @@ def fit_video(body: dict, log=print) -> dict:
             log(f"灵感鸭 {model} 带参考图时必须说明参考方式，已自动填 {mode}"
                 f"（frame=首尾帧 / media=素材参考）")
         extra["reference_mode"] = mode
-        if mode == "frame":
-            cap = 2
-    if len(imgs) > cap:
-        log(f"灵感鸭 {model} 最多 {cap} 张参考图，已裁掉多余 {len(imgs) - cap} 张")
-        body["images"] = imgs[:cap]
+        if mode == "frame" and len(imgs) != 2:
+            raise ApiError("首尾帧模式需要恰好两张图，多图请使用素材参考模式", kind="task_fatal")
     if spec.get("need_image") and not body.get("images"):
         raise ApiError(f"灵感鸭 {model} 必须给至少 1 张参考图，"
                        f"但这个任务一张都没有。检查环节6 的资产绑定，或换一个模型。")
@@ -173,6 +169,7 @@ class LingganyaProvider(Provider):
                 "notes": "size 是像素。参考图官方要 URL，data URI 实测可用。",
             },
             "video": {
+                "reference_media_types": ['image'],
                 "models": VIDEO_MODELS,
                 "default_model": "sd-2.0",
                 "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4"],
@@ -231,13 +228,13 @@ class LingganyaProvider(Provider):
             "seconds": int(task.duration),
         }
         if task.refs:
-            body["images"] = task.refs[:9]
+            body["images"] = list(task.refs)
         res = (task.resolution or "").strip() or ("720p" if is_sd else "")
         if res:
             body["resolution"] = res
         if task.extra.get("reference_mode"):
             body.setdefault("extra", {})["reference_mode"] = task.extra["reference_mode"]
-        # 补齐请求体：秒数原样、参考图裁到上限、该带的字段补上、不该带的去掉
+        # 补齐请求体：秒数原样、参考图按原顺序提交、该带的字段补上、不该带的去掉
         body = fit_video(body, log=log)
         log(f"提交 {brief_body(body)}")
         try:

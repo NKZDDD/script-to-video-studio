@@ -65,6 +65,7 @@ class OctopusProvider(Provider):
                          "给了像素尺寸就用 size，否则用 aspect_ratio。",
             },
             "video": {
+                "reference_media_types": ['image'],
                 "models": VIDEO_MODELS,
                 "default_model": "veo_3_1-lite",
                 "ratios": ["9:16", "16:9", "1:1"],
@@ -127,7 +128,7 @@ class OctopusProvider(Provider):
                     "1:1": "1024x1024"}.get(task.ratio or "9:16", "720x1280")
         body = {"model": model, "prompt": task.prompt, "size": size}
         if task.refs:
-            body["images"] = task.refs[:_cap(model)]
+            body["images"] = list(task.refs)
         if task.duration:
             log(f"注意：这家的时长写在模型名里（如 sora-2-12s），"
                 f"duration={task.duration} 不会发出去；要改时长请换模型")

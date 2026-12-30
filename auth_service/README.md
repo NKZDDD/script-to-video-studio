@@ -1,4 +1,6 @@
-# Respect 账号服务端 1.16.0
+# Respect 账号服务端 1.21.0
+
+本版新增管理员异常对账、直连账单比对、用量逐条确认和转发任务次数结算。已有站点请先阅读[宝塔升级与验收](RECONCILIATION-UPGRADE.md)。Studio 和批量客户端安装包、发布清单及适配包单独交付。
 
 管理员可以分别配置 Respect Studio 和批量创作的登录权限。普通用户登录后看到已开通的应用。升级步骤见[应用权限说明](APPLICATION-ACCESS-UPGRADE.md)。
 

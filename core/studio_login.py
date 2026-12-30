@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from . import paths, cloud_diagnostics
+from .local_timing import stage, timed_lock
 from .store import read_json, write_json
 
 
@@ -37,6 +38,7 @@ class LoginManager:
         self.lock = threading.RLock()
         self.network_lock = threading.RLock()
         self.generation = 0
+        self._verified_serial = 0
         self.tokens = None
         self.quota_protocol = False
         self.billing_protocol = False
@@ -72,6 +74,8 @@ class LoginManager:
             from . import updates
             # Re-use the verified identity for this request only, not persisted credentials.
             headers.update(updates.MANAGER.require_allowed())
+        if action == 'usage':
+            headers['X-Respect-Usage-Results'] = '1'
         if access:
             headers["Authorization"] = "Bearer " + access
         request = urllib.request.Request(AUTH_URL + "/api/v1/auth/" + action,
@@ -86,7 +90,8 @@ class LoginManager:
             owner = ('name:'+name, name, self._diagnostics_dir)
         started, error, status = time.monotonic(), None, 0
         try:
-            with self.opener.open(request, timeout=50 if action in ('relay/catalog', 'relay/reference') else 15) as response:
+            timeout = 50 if action in ('relay/catalog', 'relay/reference') else 30 if action == 'client-reports' else 15
+            with self.opener.open(request, timeout=timeout) as response:
                 status = getattr(response, 'status', 200)
                 raw = response.read(4194305)
                 if len(raw) > 4194304:
@@ -105,12 +110,16 @@ class LoginManager:
                 code, message = "auth_service_error", f"登录服务返回 HTTP {exc.code}，请稍后重试"
             if code == "https_required":
                 message = "登录服务的 HTTPS 代理配置不完整，请联系管理员检查 X-Forwarded-Proto"
-            raise LoginRequired(code, message, exc.code if action in ('client-reports', 'diagnostics', 'quota/reserve') or exc.code in (401, 403, 426, 429) else 503) from None
+            raise LoginRequired(code, message, exc.code if action in ('client-reports', 'diagnostics', 'quota/reserve', 'usage') or exc.code in (401, 403, 426, 429) else 503) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, HTTPException) as exc:
             error = exc
             raise LoginRequired("auth_unavailable", "无法连接登录服务，请检查网络后重试；已有任务不会重新提交", 503) from None
         finally:
-            # No telemetry about telemetry, and no added HTTP calls on this path.
+            # A frozen report cannot contain its own delivery attempts. Keep them
+            # local for the next manual capture, never enqueue recursive telemetry.
+            if action == 'client-reports':
+                cloud_diagnostics.emit(owner, 'auth', action, started, error=error,
+                    status=status, request_id=request_id, target=AUTH_URL, local_only=True)
             if action in ('login', 'verify', 'refresh', 'logout', 'storage/sign', 'adapters'):
                 cloud_diagnostics.emit(owner, 'auth', action, started, error=error,
                     status=status, request_id=request_id, target=AUTH_URL)
@@ -223,8 +232,9 @@ class LoginManager:
             from . import cloud_config, cloud_usage, cloud_storage, cloud_adapters
             user = {k: data["user"].get(k) for k in ("id", "username", "expires_at")}
             try:
-                cloud_adapters.install(self, user.get('id') or '', data.get('adapter_config'),
-                    lambda checksum: self._post('adapters', {'device_id': self.device_id(), 'sha256': checksum}, tokens['access_token']))
+                with stage('adapter_load'):
+                    cloud_adapters.install(self, user.get('id') or '', data.get('adapter_config'),
+                        lambda checksum: self._post('adapters', {'device_id': self.device_id(), 'sha256': checksum}, tokens['access_token']))
             except ValueError as exc:
                 raise LoginRequired('adapters_unavailable', str(exc), 503) from None
             with self.lock:
@@ -241,6 +251,7 @@ class LoginManager:
                 self.quota_protocol = data.get('quota_protocol') == 1
                 self.billing_protocol = data.get('billing_protocol') == 1
                 self.checked_until = time.monotonic() + 60
+                self._verified_serial += 1
                 self.last_error, self.retry_at = None, 0
             if user.get('id'):
                 cloud_diagnostics.activate(self)
@@ -315,17 +326,9 @@ class LoginManager:
             if not self.tokens or not self.user or not self.user.get('id'):
                 return
             uid, token = self.user['id'], self.tokens['access_token']
-        events = cloud_usage.pending(uid)
-        if not events:
-            return
-        body = {'device_id': self.device_id(), 'events': events}
-        while len(json.dumps(body, ensure_ascii=False).encode('utf-8')) > 14000:
-            events.pop()
-        # Expired credentials leave records pending until the next explicit
-        # verification. Usage reporting never initiates account/version checks.
-        result = self._post('usage', body, token)
-        if result.get('accepted') == [e['event_id'] for e in events]:
-            cloud_usage.acknowledge(uid, events)
+        from . import usage_delivery
+        # Background reporting never starts a login or version check.
+        usage_delivery.send(cloud_usage, uid, self.device_id(), lambda body: self._post('usage', body, token))
 
     def _local_require(self, cookie=None):
         if (cookie is not None and not self.matches(cookie)) or not self.tokens or self.user is None:
@@ -342,14 +345,23 @@ class LoginManager:
             if not force:
                 self._local_require(cookie)
                 return
-        with self.network_lock:
+            serial, generation = self._verified_serial, self.generation
+        with timed_lock(self.network_lock, 'session_wait'):
             with self.lock:
                 if not self.matches(cookie) or not self.tokens:
                     raise LoginRequired()
                 if self.last_error and time.monotonic() < self.retry_at:
                     raise self.last_error
-            self._verify()
+                self._current(generation)
+                # Only coalesce work that overlapped a successful verification.
+                # A new click still requires a fresh online check.
+                if self._verified_serial != serial and time.monotonic() < self.checked_until:
+                    self._local_require(cookie)
+                    return
+            with stage('session_check'):
+                self._verify()
             with self.lock:
+                self._current(generation)
                 self._local_require(cookie)
 
     def status(self, cookie, force=False):

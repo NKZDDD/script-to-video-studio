@@ -75,8 +75,8 @@ def test_deal_updated_document_keeps_30s_and_720p():
 def test_no_video_refs_for_sd25_30_and_no_dropped_media_on_pro():
     task = VideoTask(model="sd2.5_30", prompt="风景", duration=30,
                      extra={"video_refs": ["https://cdn.example/a.mp4"]})
-    with pytest.raises(apiutil.ApiError, match="不支持参考视频"):
-        JulunProvider().build_video_body(task)
+    _, payload = JulunProvider().build_video_body(task)
+    assert payload["videos"] == task.extra["video_refs"]
     task.model = "seedance-2.5-pro-720"
     task.extra["audio_refs"] = ["https://cdn.example/a.wav"]
     _, body = JulunProvider().build_video_body(task)

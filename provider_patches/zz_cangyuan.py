@@ -16,7 +16,7 @@ import requests
 from core.apiutil import ApiError, extract_image_items, extract_task_id
 from core.providers.base import Provider
 
-PATCH_VERSION = '20261119.3'
+PATCH_VERSION = '20261228.1'
 NATIVE_UPLOAD_MODEL = 'doubao-seedream-5-5-261028'
 UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 R10 = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9']
@@ -1502,6 +1502,12 @@ MODEL_PROFILES = {'Midjourney-v8.1': {'options': {'sizes': ['1:1',
                                  'fixed_resolution': '4K'},
                      'params': {'mask': {'type': 'string', 'maxItems': 1}},
                      'prompt': {'type': 'string'}}}
+# CY's 2026-12-28 catalog adds 8k for Banana 3 only. Keep the UI and wire values in sync.
+_banana3 = copy.deepcopy(MODEL_PROFILES['gemini-nano-banana-2.1'])
+_banana3['resolution_values'] = ['1k', '2k', '4k', '8k']
+_banana3['params']['quality']['enum'] = list(_banana3['resolution_values'])
+_banana3['options']['resolutions'] = [tier.upper() for tier in _banana3['resolution_values']]
+MODEL_PROFILES['gemini-nano-banana-3'] = _banana3
 IMAGE_MODELS = [m for m in MODEL_PROFILES if m != TEXT_MODEL] + LEGACY_MODELS
 CATALOG_OPTIONS = {'doubao-seedream-5-0-flash': {'max_refs': 10,
                                'sizes': ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9']},

@@ -65,11 +65,12 @@ def test_reference_limits_preserve_all_uploaded_order(model, images, videos, aud
 
 @pytest.mark.parametrize('extra', [{'video_refs': ['https://cdn.example/v.mp4']},
                                   {'audio_refs': ['https://cdn.example/a.wav']}])
-def test_dola_disallowed_reference_types_stop_before_create(extra):
+def test_dola_forwards_reference_arrays(extra):
     p = provider()
-    with pytest.raises(ApiError, match='超了 0 条'):
-        p.generate_video(VideoTask('test', model='dola-2.5-720p', duration=30, extra=extra), 'out.mp4')
-    p.session.request.assert_not_called()
+    p.generate_video(VideoTask("test", model="dola-2.5-720p", duration=30, extra=extra), "out.mp4")
+    payload = p.session.request.call_args.kwargs["json_body"]
+    for source, field in [("video_refs", "reference_videos"), ("audio_refs", "reference_audios")]:
+        assert payload.get(field, []) == extra.get(source, [])
 
 
 def test_existing_query_and_download_flow_is_used_for_new_models():

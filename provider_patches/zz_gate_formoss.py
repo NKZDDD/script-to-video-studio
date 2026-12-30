@@ -194,6 +194,7 @@ class GateProvider(Provider):
                          "上限以公开 Schema 为准。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS,
                 "catalog_keep_models": list(GATE_MODEL_ALIASES),
                 "default_model": "seedance-2.5",
@@ -292,13 +293,9 @@ class GateProvider(Provider):
             problems.append(f"比例只支持 {'、'.join(RATIOS)}，收到 {ratio}")
         if res not in spec["resolutions"]:
             problems.append(f"分辨率只支持 {'、'.join(spec['resolutions'])}，收到 {res}")
-        for got, cap, what in ((images, spec["max_images"], "图片"),
-                               (videos, spec["max_videos"], "视频"),
-                               (audios, spec["max_audios"], "音频")):
-            if len(got) > cap:
-                problems.append(f"{what}素材最多 {cap} 个，收到 {len(got)} 个")
+        declared_model = GATE_MODEL_ALIASES.get(model, model) in GATE_VIDEO_SPEC
         # Schema 的 x-requires-any-of：2.0 系只给音频、不给图/视频会被拒
-        if audios and spec["audio_requires"] and not (images or videos):
+        if declared_model and audios and spec["audio_requires"] and not (images or videos):
             problems.append(f"{model} 的音频素材必须搭配参考图或参考视频一起给")
         bad = [r for r in images + videos + audios
                if not str(r).startswith(("http://", "https://"))]

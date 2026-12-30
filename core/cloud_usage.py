@@ -11,9 +11,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import paths
+from . import usage_delivery
 
 _current = contextvars.ContextVar('cloud_usage', default=None)
 _lock = threading.RLock()
+_unwritten = {}
 _workers = weakref.WeakSet()
 _error = ''
 
@@ -23,8 +25,8 @@ def connection():
     path = Path(paths.data_dir()) / 'usage-outbox.sqlite3'
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=15)
-    db.execute('CREATE TABLE IF NOT EXISTS reports(owner TEXT,event_id TEXT,sequence INTEGER,payload TEXT,dirty INTEGER,PRIMARY KEY(owner,event_id))')
     try:
+        usage_delivery.initialize(db, batch=False)
         with db:
             yield db
     finally:
@@ -36,11 +38,18 @@ def persist(owner, event):
     try:
         with _lock, connection() as db:
             db.execute('INSERT INTO reports VALUES(?,?,?,?,1) ON CONFLICT(owner,event_id) DO UPDATE SET '
-                       'sequence=excluded.sequence,payload=excluded.payload,dirty=1',
+                       'sequence=excluded.sequence,payload=excluded.payload,dirty=1 '
+                       'WHERE reports.sequence<=excluded.sequence',
                        (owner, event['event_id'], event['sequence'], json.dumps(event)))
-        _error = ''
+        with _lock:
+            key = owner, event['event_id']
+            if key in _unwritten and _unwritten[key][0]['sequence'] <= event['sequence']:
+                _unwritten.pop(key)
+            _error = ''
     except (OSError, sqlite3.Error):
-        _error = '用量记录暂存失败，请检查数据目录和磁盘空间；生成结果不会因此重新提交'
+        with _lock:
+            _unwritten[owner, event['event_id']] = (dict(event),)
+            _error = '用量记录暂存失败，请检查数据目录和磁盘空间；生成结果不会因此重新提交'
 
 
 def note(status, task_id=None):
@@ -68,19 +77,15 @@ def begin():
              kind=ctx['kind'], source=ctx['source'], assignment_id=ctx.get('assignment_id', ''),
              key_id=ctx.get('key_id', ''), key_name=ctx.get('key_name', ''),
              task_id='', status='attempted', resumed=False, started_at=now, updated_at=now)
-    from . import cloud_config
+    from . import cloud_config, cloud_usage
+    item = dict(provider=e['provider'], model=e['model'], kind=e['kind'], units=ctx['units'])
     try:
-        item = dict(provider=e['provider'], model=e['model'], kind=e['kind'], units=ctx['units'])
-        ctx['billing'] = cloud_config.reserve_quota(ctx['owner'], e['event_id'], item)
-        if ctx['billing'] and e['kind']=='video':
-            e['output_ms'] = None
-    except Exception as exc:
-        if getattr(exc, 'err_code', '') in ('auth_unavailable', 'quota_unavailable'):
-            # The reservation reply may have been lost. No upstream submission occurred.
-            persist(ctx['owner'], dict(e, status='failed', sequence=2))
-        raise
+        ctx['billing'] = usage_delivery.reserve(cloud_usage, ctx['owner'], e, cloud_config.reserve_quota, item)
+    except (sqlite3.Error, OSError) as exc:
+        from .apiutil import ApiError, TASK_FATAL
+        raise ApiError('无法写入用量记录，尚未提交。检查数据目录和磁盘空间后重试', kind=TASK_FATAL,
+                       err_code='usage_disk') from exc
     ctx['event'] = e
-    persist(ctx['owner'], e)
 
 
 def reference():
@@ -112,11 +117,16 @@ def tracked(fn):
         if rec:
             ctx['event'] = saved.get('event')
             if ctx['event']:
-                with _lock, connection() as db:
-                    row = db.execute('SELECT payload FROM reports WHERE owner=? AND event_id=?',
-                                     (uid, ctx['event']['event_id'])).fetchone()
-                if row:
-                    ctx['event'] = json.loads(row[0])
+                try:
+                    with _lock, connection() as db:
+                        row = db.execute('SELECT payload FROM reports WHERE owner=? AND event_id=?',
+                                         (uid, ctx['event']['event_id'])).fetchone()
+                    if row:
+                        ctx['event'] = json.loads(row[0])
+                except (OSError, sqlite3.Error, ValueError):
+                    # There is already a provider ID and project receipt. Recovery
+                    # is a read, never a new generation. note() retries persistence.
+                    pass
             else:
                 now = int(time.time())
                 ctx['event'] = dict(event_id=str(uuid.uuid4()), sequence=1, provider=ctx['provider'][:64],
@@ -155,16 +165,22 @@ def tracked(fn):
     return wrapped
 
 
+def _flush(owner):
+    with _lock:
+        for key, args in list(_unwritten.items()):
+            if key[0] == owner:
+                persist(owner, *args)
+
+
 def pending(owner, limit=20):
+    _flush(owner)
     with _lock, connection() as db:
-        return [json.loads(r[0]) for r in db.execute('SELECT payload FROM reports WHERE owner=? AND dirty=1 ORDER BY rowid LIMIT ?', (owner, limit))]
+        return usage_delivery.pending(db, owner, limit)
 
 
 def acknowledge(owner, events):
     with _lock, connection() as db:
-        for e in events:
-            db.execute('UPDATE reports SET dirty=0 WHERE owner=? AND event_id=? AND sequence=?',
-                       (owner, e['event_id'], e['sequence']))
+        usage_delivery.acknowledge(db, owner, events)
 
 
 def status(owner):
@@ -172,10 +188,17 @@ def status(owner):
         return {'pending': 0, 'error': _error}
     try:
         with _lock, connection() as db:
-            count = db.execute('SELECT COUNT(*) FROM reports WHERE owner=? AND dirty=1', (owner,)).fetchone()[0]
-        return {'pending': count, 'error': _error}
+            error = _error
+            if any(uid == owner for uid, _ in _unwritten):
+                error = '用量记录暂存失败，将在磁盘恢复后补报，请勿退出'
+            return usage_delivery.status(db, owner, error)
     except (OSError, sqlite3.Error):
         return {'pending': None, 'error': '用量暂存目录不可用'}
+
+
+def recover_interrupted(owner):
+    with _lock, connection() as db:
+        usage_delivery.recover(db, owner)
 
 
 def start_sender(manager):
@@ -185,13 +208,19 @@ def start_sender(manager):
         _workers.add(manager)
     reference = weakref.ref(manager)
     def run():
+        recovered = set()
+        sender = usage_delivery.Sender()
         while True:
             time.sleep(5)
             active = reference()
             if active is None:
                 return
             try:
-                active.send_usage()
+                owner = (active.user or {}).get('id')
+                if owner and owner not in recovered:
+                    recover_interrupted(owner)
+                    recovered.add(owner)
+                sender.tick(active)
             except Exception:
                 pass  # Keep durable records; the UI shows pending count. Never retry generation.
             try:

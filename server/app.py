@@ -127,7 +127,7 @@ def caps_of(cfg: Optional[dict] = None) -> list:
         caps = model_catalog.capabilities(cloud_config.catalog_config(cfg if cfg is not None else load_config()))
     except Exception as exc:                            # noqa: BLE001
         print(f"[模型清单] 实拉/快照都没用上，退回代码里写死的那份：{exc}")
-        caps = list_capabilities()
+        caps = [model_catalog.apply_video_reference_policy(cap) for cap in list_capabilities()]
     return cloud_config.display_providers(caps)
 
 
@@ -492,7 +492,10 @@ def _material_limits(cfg: dict, sel: dict) -> dict:
             continue
         first = (chain or [{}])[0]
         blk = (caps.get(first.get("provider")) or {}).get(media) or {}
-        n = int(blk.get("max_refs") or 0)
+        if media == "video":
+            from core.model_catalog import effective_video_options
+            blk = effective_video_options(blk, first.get("model", ""))
+        n = 0 if blk.get("refs_unlimited") else int(blk.get("max_refs") or 0)
         if n:
             out[media] = n
     return out
@@ -761,7 +764,10 @@ def ref_limit_of(cfg: dict, kind: str = "video") -> int:
         pid = chain[0].get("provider") if isinstance(chain[0], dict) else chain[0]
         caps = {c["id"]: c for c in caps_of(cfg)}
         sec = (caps.get(pid) or {}).get(kind) or {}
-        return int(sec.get("max_refs") or 0)
+        if kind == "video" and isinstance(chain[0], dict):
+            from core.model_catalog import effective_video_options
+            sec = effective_video_options(sec, chain[0].get("model", ""))
+        return 0 if sec.get("refs_unlimited") else int(sec.get("max_refs") or 0)
     except Exception:                                   # noqa: BLE001
         return 0                                        # 拿不到就说未知，别编
 
@@ -2776,6 +2782,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/agent/client-reports':
                 from core import client_reports
                 return self._json(client_reports.start(self._login(), body))
+            if path == '/api/agent/client-reports/export':
+                from core import client_reports
+                return self._json(client_reports.export_local(self._login(), body))
+            if path == '/api/agent/network-check':
+                from core import client_reports
+                return self._json(client_reports.network_check(self._login(), body))
             if path == '/api/agent/client-error':
                 from core import client_reports
                 return self._json(client_reports.frontend_error(self._login(), body))
@@ -2791,7 +2803,8 @@ class Handler(BaseHTTPRequestHandler):
             # Serialize starts with the final idle check before exit/install.
             starts_job = path in ("/api/agent/start", "/api/agent/reroll", "/api/agent/assemble")
             if starts_job:
-                with updates.LIFECYCLE:
+                from core.local_timing import timed_lock
+                with timed_lock(updates.LIFECYCLE, 'update_wait'):
                     if updates.INSTALLING:
                         raise ValueError("Studio 正在退出或安装更新，请稍后重新打开")
                     result = agent_api.post(sys.modules[__name__], path, body)

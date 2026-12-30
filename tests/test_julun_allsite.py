@@ -65,7 +65,6 @@ def test_sd25_preserves_all_30_images_10_videos_and_10_audios_and_controls():
 
 
 @pytest.mark.parametrize('changes', [
-    {'refs':['https://fixture.example/a.png']*31},
     {'resolution':'480p'}, {'extra':{'video_refs':['local.mp4']}},
     {'extra':{'enable_audio':'false'}}, {'extra':{'additional_parameters':'invalid'}},
 ])
@@ -96,9 +95,9 @@ def test_fixed_and_discrete_durations_are_sent_as_chosen():
 
 def test_live_h3_total_limit_and_mp3_rule_are_distinct():
     p=J.JulunProvider()
-    with pytest.raises(ApiError,match='合计最多 12'):
-        p.build_video_body(VideoTask(model='JL-minimax-video-h3-2k',prompt='风景',duration=10,
-            refs=['https://x/a.png']*9,extra={'video_refs':['https://x/a.mp4']*3,'audio_refs':['https://x/a.mp3']}))
+    _, sent = p.build_video_body(VideoTask(model='JL-minimax-video-h3-2k',prompt='风景',duration=10,
+        refs=['https://x/a.png']*9,extra={'video_refs':['https://x/a.mp4']*3,'audio_refs':['https://x/a.mp3']}))
+    assert [len(sent[k]) for k in ('images', 'videos', 'audios')] == [9, 3, 1]
     with pytest.raises(ApiError,match='MP3'):
         p.build_video_body(VideoTask(model='sd2.5_30',prompt='风景',duration=15,extra={'audio_refs':['https://x/a.wav']}))
     _, body=p.build_video_body(VideoTask(model='sd2.5_30',prompt='风景',duration=15,extra={'audio_refs':['https://x/a.MP3?token=fixture']}))

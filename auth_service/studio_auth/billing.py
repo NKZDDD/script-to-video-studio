@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS money_attempts(
     rate INTEGER, funded INTEGER NOT NULL, refund_to TEXT NOT NULL, state TEXT NOT NULL,
     actual_ms INTEGER, charged INTEGER, created INTEGER NOT NULL, PRIMARY KEY(user_id,event_id));
 CREATE INDEX IF NOT EXISTS money_team_period ON money_attempts(owner,created);
+CREATE INDEX IF NOT EXISTS money_recent ON money_attempts(created);
 CREATE INDEX IF NOT EXISTS money_pending ON money_attempts(owner,refund_to) WHERE state='held' AND funded=1;
 """
 
@@ -195,23 +196,29 @@ def reconcile(db, uid, event_id):
         (uid, event_id),
     ).fetchone()
     if row:
-        relay = db.execute('SELECT state FROM relay_jobs WHERE id=? AND owner=?', (event_id, uid)).fetchone()
-        status = row['status']
-        if relay and relay[0] in ('running', 'unknown'):
-            return
-        if relay and relay[0] == 'upload' and status != 'failed':
-            return
-        if relay and relay[0] in ('failed', 'ready'):
-            status = 'completed' if relay[0] == 'ready' else 'failed'
+        status = confirmed_status(db, uid, event_id, row['status'])
         settle(db, row, status, json.loads(row['payload']).get('output_ms'))
+
+
+def confirmed_status(db, uid, event_id, reported):
+    relay = db.execute('SELECT state FROM relay_jobs WHERE id=? AND owner=?', (event_id, uid)).fetchone()
+    if not relay or (relay[0] == 'upload' and reported == 'failed'):
+        return reported
+    return {'ready': 'completed', 'failed': 'failed'}.get(relay[0])
 
 
 def relay_result(db, job, state, actual_ms):
     if state in ('ready', 'failed'):
+        from . import quota
+        relay = db.execute('SELECT owner,application FROM relay_jobs WHERE id=? AND state=?', (job, state)).fetchone()
+        if not relay:
+            return
+        status = 'completed' if state == 'ready' else 'failed'
+        quota.settle(db, relay['owner'], relay['application'], job, status)
         row = db.execute(
             'SELECT a.* FROM money_attempts a JOIN relay_jobs j ON j.id=a.event_id '
             'AND j.owner=a.user_id WHERE j.id=?',
             (job,),
         ).fetchone()
         if row:
-            settle(db, row, 'completed' if state == 'ready' else 'failed', actual_ms)
+            settle(db, row, status, actual_ms)

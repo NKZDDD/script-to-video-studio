@@ -65,6 +65,5 @@ def test_wan_references_are_complete_and_ordered(monkeypatch, model, images):
     assert calls[0]['video_urls'] == videos and calls[0]['audio_urls'] == audios
     assert calls[0]['seconds'] == 60  # Hints do not clamp the requested duration.
     t.refs = refs + [f'https://refs.test/extra{n}.png' for n in range(10-images)]
-    with pytest.raises(ApiError, match='上限为 9'):
-        p.generate_video(t, 'unused.mp4')
-    assert len(calls) == 1
+    p.generate_video(t, 'unused.mp4')
+    assert calls[1]['images'] == t.refs

@@ -24,9 +24,10 @@ def refs(n):
 
 
 def test_complete_key_catalog_coverage_and_legacy_names():
-    assert len(MODELS) == 52 and set(MODELS) == set(MODEL_PROFILES)
-    assert set(MODELS) <= set(IMAGE_MODELS)
-    assert len(set(IMAGE_MODELS) - set(MODELS)) == 5
+    assert len(MODELS) == 52
+    assert set(MODEL_PROFILES) == set(MODELS) | {'gemini-nano-banana-3'}
+    assert set(MODEL_PROFILES) <= set(IMAGE_MODELS)
+    assert len(set(IMAGE_MODELS) - set(MODEL_PROFILES)) == 5
     cap = CangyuanProvider().capabilities()
     assert all(model_kind({'id': m}, cap) == ['image'] for m in MODELS)
     assert len([m for m in MODELS if m.startswith('gpt-image-2.6')]) == 10
@@ -72,11 +73,29 @@ def test_per_model_reference_boundary_and_order(model):
     ('flux-3-image', '1.5K', 'resolution', '1.5K'),
     ('flux-3-klein', '4K', 'resolution', '4K'),
     ('gemini-nano-banana-2.1', '4K', 'quality', '4k'),
+    ('gemini-nano-banana-3', '4K', 'quality', '4k'),
 ])
 def test_resolution_maps_to_exact_provider_field(model, resolution, field, expected):
     _, body = CangyuanProvider().build_image_body(task(model, extra={'resolution': resolution}))
     assert body[field] == expected
     assert set(body) & {'quality', 'tier', 'resolution'} == {field}
+
+
+@pytest.mark.parametrize('count', [0, 14])
+def test_banana3_8k_matches_public_options_and_create_payload(count):
+    model = 'gemini-nano-banana-3'
+    p = CangyuanProvider()
+    opts = p.capabilities()['image']['model_options']
+    assert opts[model]['resolutions'] == ['1K', '2K', '4K', '8K']
+    assert MODEL_PROFILES[model]['params']['quality']['enum'] == ['1k', '2k', '4k', '8k']
+    assert opts['gemini-nano-banana-2.1']['resolutions'] == ['1K', '2K', '4K']
+    path, body = p.build_image_body(task(model, size='9:16', refs=refs(count), extra={'resolution': '8K'}))
+    assert path == ('/v1/images/edits' if count else '/v1/images/generations')
+    assert (body['model'], body['size'], body['quality']) == (model, '9:16', '8k')
+    assert body.get('images', []) == refs(count)
+    assert 'resolution' not in body
+    with pytest.raises(ApiError):
+        p.build_image_body(task('gemini-nano-banana-2.1', extra={'resolution': '8K'}))
 
 
 def test_x_series_fixed_tier_and_conflicting_inputs():

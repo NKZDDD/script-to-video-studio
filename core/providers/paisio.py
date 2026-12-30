@@ -234,6 +234,8 @@ class PaisioProvider(Provider):
                          "名字以 /v1/models 为准 —— 这家半年内换过两轮。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
+                "supports_video_refs": True,
                 # 分辨率写在模型名里，所以不用也不能传 resolution。
                 # 名字里带 fast 的便宜、带 480p 的更便宜 —— 调试和试跑用它们。
                 "models": VIDEO_MODELS,
@@ -270,11 +272,11 @@ class PaisioProvider(Provider):
                         "durations": SEEDANCE25_DURATIONS,
                         "ratios": SEEDANCE25_RATIOS,
                         "max_refs": 30,
-                        "max_video_refs": 10,
+                        "max_video_refs": REF_LIMITS.get(model, REF_LIMITS_DEFAULT)[1],
                         "max_audio_refs": 10,
                         "ref_mode": "url",
                     }
-                    for model in VIDEO_MODELS if is_seedance25(model)
+                    for model in [*VIDEO_MODELS, *REF_LIMITS] if is_seedance25(model)
                 },
                 "notes": "分辨率写在模型名里，不用也不能单独传。名字带 fast 的便宜、"
                          "带 480p 的更便宜 —— 试跑和调提示词用 sd3-fast-480p / "
@@ -402,17 +404,6 @@ class PaisioProvider(Provider):
                     f"problems.append 就是硬校验。")
         if ratio not in SEEDANCE25_RATIOS:
             problems.append(f"比例只支持{'、'.join(SEEDANCE25_RATIOS)}，收到{ratio}")
-        cap_i, cap_v, cap_a = REF_LIMITS.get(model, REF_LIMITS_DEFAULT)
-        if len(refs) > cap_i:
-            problems.append(f"{model}图片最多{cap_i}张，收到{len(refs)}张")
-        if len(videos) > cap_v:
-            # 标 10/0/0 的模型压根不收参考视频 —— 发过去被忽略，
-            # 与其静默丢掉不如直接说，免得以为运镜参考生效了
-            problems.append(f"{model}不支持参考视频，收到{len(videos)}条" if cap_v == 0
-                            else f"视频素材最多{cap_v}条，收到{len(videos)}条")
-        if len(audios) > cap_a:
-            problems.append(f"{model}不支持参考音频，收到{len(audios)}条" if cap_a == 0
-                            else f"音频素材最多{cap_a}条，收到{len(audios)}条")
         local_refs = [r for r in refs if not str(r).startswith(("http://", "https://"))]
         if local_refs:
             problems.append("参考图必须先转成公网 http/https URL（请配置对象存储）")
@@ -432,7 +423,9 @@ class PaisioProvider(Provider):
             # 文档 2026-08 新增：start_image_url=首帧、end_image_url=末帧
             # （「部分模型支持首尾帧控制」）。文档没说它俩能不能和 image_url 同发，
             # 所以这条路径**不发 image_url / extra_images**，两组字段不混。
-            body["start_image_url"], body["end_image_url"] = refs[0], refs[1]
+            if len(refs) != 2:
+                raise ApiError("首尾帧模式需要恰好两张图；多图请使用普通参考模式", kind="task_fatal")
+            body["start_image_url"], body["end_image_url"] = refs
         elif refs:
             # prompt 里可用 @Image1 / @Image2 引用，顺序就是编号
             body["image_url"] = refs[0]

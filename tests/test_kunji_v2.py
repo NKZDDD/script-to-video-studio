@@ -131,14 +131,12 @@ class VeoTests(unittest.TestCase):
         self.assertEqual(seen["body"]["duration"], 4)
         self.assertEqual(seen["body"]["aspect_ratio"], "16:9")
 
-    def test_multi_ref_requires_the_ref_model(self):
+    def test_known_model_forwards_every_image(self):
         p = KunjiProvider(api_key="sk-x")
-        _stub(p, {})
-        with self.assertRaises(ApiError) as raised:
-            p.generate_video(VideoTask(prompt="x", refs=[f"https://c/{i}.jpg" for i in range(3)],
-                                       duration=8, model="veo-3.1-fast-generate-preview"),
-                             "o.mp4")
-        self.assertEqual(raised.exception.kind, TASK_FATAL)
+        seen = _stub(p, {"id": "fixture"})
+        refs = [f"https://c/{i}.jpg" for i in range(4)]
+        p.generate_video(VideoTask("x", refs=refs, model="veo-3.1-fast-generate-preview"), "out.mp4")
+        self.assertEqual(seen["body"]["image_urls"], refs)
 
     def test_duration_is_sent_as_chosen(self):
         p = KunjiProvider(api_key="sk-x")

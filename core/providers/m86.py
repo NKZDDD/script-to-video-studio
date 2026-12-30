@@ -99,6 +99,7 @@ class M86Provider(Provider):
                          "参考图字段是 ref_images，只收公网链接、且模型支持时才生效。",
             },
             "video": {
+                "reference_media_types": ['image'],
                 "models": VIDEO_MODELS,
                 "default_model": "seed-2.0",
                 "ratios": VIDEO_RATIOS,
@@ -158,11 +159,13 @@ class M86Provider(Provider):
         model = task.model or "seed-2.0"
         ratio = _to_ratio(task.ratio, VIDEO_RATIOS, "9:16")
         sec = max(1, int(task.duration or 15))
-        refs = list(task.refs or [])[:9]
+        refs = list(task.refs or [])
 
         fields = {"model": model, "prompt": task.prompt, "seconds": str(sec), "ratio": ratio}
         local = [b for b in (_data_uri_to_bytes(r) for r in refs) if b]
 
+        if local and len(local) != len(refs):
+            raise ApiError("M86 的 multipart 图片和 URL 图片不能混在同一提交中，请统一素材形式", kind="task_fatal")
         if local:
             # 本地图 → multipart，同一个 images 字段重复多次（文档示例就是这么写的）
             files = [(k, (None, v)) for k, v in fields.items()]
@@ -173,6 +176,8 @@ class M86Provider(Provider):
         else:
             body = dict(fields)
             urls = [r for r in refs if r.startswith("http")]
+            if len(urls) != len(refs):
+                raise ApiError("M86 视频参考图需要有效 URL 或图片数据", kind="task_fatal")
             if urls:
                 body["images"] = urls
             log(f"M86 视频：ratio={ratio} seconds={sec} 参考图={len(urls)} 张(URL)")

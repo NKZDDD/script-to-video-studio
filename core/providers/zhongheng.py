@@ -601,17 +601,23 @@ MODEL_SPECS = {'XXseadanco2.0M': {'capability_type': 'video',
 
 def model_options(spec):
     """Use unified video ratios when the model omits its ratio choices."""
-    return dict(durations=list(spec.get('duration_options') or []),
+    declared = spec.get('reference_materials')
+    media = [m for m in ('image', 'video', 'audio') if declared is None or m in declared]
+    # 服务商以 reference_materials 声明实际接收的字段。有的全参通道数量写了 0。
+    video_limit = spec.get('max_video_refs')
+    if declared is not None:
+        video_limit = (video_limit or None) if 'video' in media else 0
+    return dict(reference_media_types=media, durations=list(spec.get('duration_options') or []),
                 ratios=list(spec.get('aspect_ratio_options') or RATIOS),
                 resolutions=list(spec.get('resolution_options') or []),
                 default_duration=spec.get('defaults', {}).get('duration', 5),
                 default_resolution=spec.get('defaults', {}).get('resolution', ''),
                 max_refs=spec.get('max_image_refs'),
                 refs_unlimited=spec.get('max_image_refs') is None,
-                max_video_refs=spec.get('max_video_refs'),
+                max_video_refs=video_limit, supports_video_refs='video' in media and video_limit != 0,
                 max_audio_refs=spec.get('max_audio_refs'),
                 supports_audio_refs=spec.get('max_audio_refs') != 0,
-                reference_video_urls_supported=True,
+                reference_video_urls_supported='video' in media,
                 ref_mode='bytes', ref_max_bytes=25 * 1024 * 1024)
 
 
@@ -620,10 +626,10 @@ def catalog_row(model, spec):
     schema = dict(durations=options['durations'], aspect_ratios=options['ratios'],
                   resolutions=options['resolutions'])
     for field, target in [('max_image_refs', 'max_reference_images'),
-                          ('max_video_refs', 'max_reference_videos'),
                           ('max_audio_refs', 'max_reference_audios')]:
         if isinstance(spec.get(field), int):
             schema[target] = spec[field]
+    schema['max_reference_videos'] = options['max_video_refs']
     return dict(id=model, type='video', capability_schema=schema)
 
 
@@ -672,10 +678,11 @@ class ZhonghengProvider(Provider):
         options = {model: model_options(spec) for model, spec in MODEL_SPECS.items()}
         return dict(id=self.id, name=self.name, default_base_url=self.default_base_url,
                     supports=list(self.supports), video=dict(
+                        reference_media_types=['image', 'video', 'audio'],
                         models=list(options), default_model=next(iter(options), ''),
                         default_duration=5, ratios=list(RATIOS), resolutions=[], durations=[],
                         max_refs=None, max_video_refs=None, max_audio_refs=None,
-                        supports_audio_refs=True, reference_video_urls_supported=True,
+                        supports_audio_refs=True, reference_video_urls_supported=True, supports_video_refs=True,
                         ref_mode='bytes', ref_max_bytes=25 * 1024 * 1024,
                         model_options=options,
                         notes='按最新模型能力传 ratio 与 resolution，由服务商转换尺寸，不在客户端计算像素。'
@@ -688,11 +695,22 @@ class ZhonghengProvider(Provider):
                                                  retries=1, timeout=30))
             if not isinstance(data.get('data'), list):
                 raise ApiError('纵横科技没有返回模型能力数组，请检查接口地址', kind=TASK_FATAL)
-            self._specs = {row['id']: copy.deepcopy(row['capabilities']) for row in data['data']
-                           if isinstance(row, dict) and isinstance(row.get('id'), str)
-                           and isinstance(row.get('capabilities'), dict)
-                           and row['capabilities'].get('capability_type') == 'video'}
+            specs = {}
+            for row in data['data']:
+                if not isinstance(row, dict) or not isinstance(row.get('id'), str):
+                    continue
+                spec = row.get('capabilities')
+                if spec is None:
+                    spec = {}
+                if not isinstance(spec, dict):
+                    continue
+                kind = spec.get('capability_type') or row.get('type') or row.get('model_type')
+                if kind == 'video' or (not kind and 'openai-video' in (row.get('supported_endpoint_types') or [])):
+                    specs[row['id']] = copy.deepcopy(spec)
+            self._specs = specs
         return self._specs
+
+    refresh_bound_capabilities = True
 
     def list_models(self):
         return list(self._read_specs())
@@ -763,23 +781,22 @@ class ZhonghengProvider(Provider):
                 raise ApiError(f'{model} 未声明支持 {field}={value}，未提交生成', kind=TASK_FATAL)
             body[field] = match
         extra = task.extra
-        groups = [('images', task.refs, 'max_image_refs', 'image'),
-                  ('reference_videos', extra.get('video_refs') or extra.get('reference_videos') or [], 'max_video_refs', 'video'),
-                  ('reference_audios', extra.get('audio_refs') or extra.get('reference_audios') or [], 'max_audio_refs', 'audio')]
+        groups = [('images', task.refs, 'image'),
+                  ('reference_videos', extra.get('video_refs') or extra.get('reference_videos') or [], 'video'),
+                  ('reference_audios', extra.get('audio_refs') or extra.get('reference_audios') or [], 'audio')]
+        declared = spec.get('reference_materials')
         # Validate every group before uploading anything; never silently truncate refs.
-        for field, values, limit, kind in groups:
-            maximum = spec.get(limit)
+        for field, values, kind in groups:
             if not isinstance(values, (list, tuple)):
                 raise ApiError(field + ' 必须是素材数组', kind=TASK_FATAL)
-            if values and (kind not in spec.get('reference_materials', []) or
-                           maximum is not None and len(values) > maximum):
-                raise ApiError(f'{model} 的 {field} 当前 {len(values)} 个，支持上限 {maximum}；未裁剪或提交', kind=TASK_FATAL)
+            if values and declared is not None and kind not in declared:
+                raise ApiError(f'{model} 的提交模式不支持 {field}，请更换模式或模型', kind=TASK_FATAL)
             if values:
                 body[field] = list(values)
         first, last = extra.get('start_frame'), extra.get('end_frame')
         if first or last:
             materials = spec.get('reference_materials') or []
-            if (last and not first or any(values for _, values, _, _ in groups)
+            if (last and not first or any(values for _, values, _ in groups)
                     or first and 'start_frame' not in materials or last and 'end_frame' not in materials):
                 raise ApiError('当前模型未声明该首尾帧模式，或与普通参考混用；未提交生成', kind=TASK_FATAL)
             body['start_frame'] = first

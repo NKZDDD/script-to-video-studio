@@ -135,16 +135,11 @@ class JulunHmTests(unittest.TestCase):
             with self.assertRaises(ApiError, msg=str(bad)):
                 face_field(bad)
 
-    def test_caps_are_enforced_before_the_request(self):
-        """超了就停 —— 发出去是服务商截掉多的，截掉的正是排在后面那几张。"""
-        named = " ".join(f"@Image{i}" for i in range(1, 31))
-        _body("SD 2.5-301010", named, n_img=30)            # 正好 30，放行
-        with self.assertRaises(ApiError) as c:
-            _body("SD 2.0", named[:200], n_img=10)
-        self.assertIn("参考图最多 9 张", str(c.exception))
-        with self.assertRaises(ApiError) as c:
-            _body("SD 2.0", "@Image1", n_img=1, n_vid=1)
-        self.assertIn("不支持参考视频", str(c.exception))
+    def test_all_named_hm_references_reach_the_request(self):
+        named = " ".join(f"@Image{i}" for i in range(1, 32))
+        _, payload = _body("SD 2.0", named, n_img=31, n_vid=2)
+        self.assertEqual(len(payload["images"]), 31)
+        self.assertEqual(len(payload["videos"]), 2)
 
     def test_duration_is_sent_as_chosen(self):
         """本地不再按 v2.0 上限 15 夹取：用户选 20 就发 20，超范围交给服务商。"""

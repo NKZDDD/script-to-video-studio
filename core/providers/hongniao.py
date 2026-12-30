@@ -161,7 +161,9 @@ class HongniaoProvider(Provider):
     def capabilities(self):
         return {"id": self.id, "name": self.name, "supports": list(self.supports),
                 "default_base_url": self.default_base_url,
-                "video": {"models": list(MODEL_OPTIONS), "default_model": "video-sd25-30s",
+                "video": {
+                "reference_media_types": ["image", "video", "audio"],
+                "models": list(MODEL_OPTIONS), "default_model": "video-sd25-30s",
                           "durations": list(range(4, 31)), "default_duration": 30,
                           "ratios": RATIOS, "max_refs": 30,
                           "max_video_refs": 10, "max_audio_refs": 10,

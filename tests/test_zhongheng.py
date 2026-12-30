@@ -70,15 +70,13 @@ def test_30_images_ten_audio_and_video_preserved(provider):
     assert body['images'] == t.refs
     assert len(body['reference_videos']) == len(body['reference_audios']) == 10
     t.refs.append('https://fixture.test/31.png')
-    with pytest.raises(ApiError, match='未裁剪'):
-        provider.build_video_body(t, Z.MODEL_SPECS[t.model])
+    assert provider.build_video_body(t, Z.MODEL_SPECS[t.model])['images'] == t.refs
 
 
 @pytest.mark.parametrize('kwargs', [dict(ratio='2:3'),
     dict(resolution='4K'), dict(extra={'quality': 'high'}), dict(extra={'generate_audio': False}),
     dict(extra={'video_refs': 'https://fixture.test/v.mp4'}),
-    dict(extra={'start_frame': 'https://fixture.test/a.png'}),
-    dict(refs=['https://fixture.test/a.png'] * 31)])
+    dict(extra={'start_frame': 'https://fixture.test/a.png'})])
 def test_invalid_input_no_upload_or_creation(provider, monkeypatch, kwargs):
     calls = []
     monkeypatch.setattr(provider.session, 'request', lambda *a, **kw: calls.append(a))
@@ -88,7 +86,7 @@ def test_invalid_input_no_upload_or_creation(provider, monkeypatch, kwargs):
 
 
 def test_zero_reference_support_not_treated_as_missing(provider):
-    with pytest.raises(ApiError, match='支持上限 0'):
+    with pytest.raises(ApiError, match='提交模式不支持'):
         provider.build_video_body(task('OOsd2.5', duration=15,
             extra={'video_refs': ['https://fixture.test/v.mp4']}), Z.MODEL_SPECS['OOsd2.5'])
 
@@ -211,7 +209,7 @@ def test_20261028_model_snapshot_keeps_new_models_and_revised_limits(provider):
     assert Z.MODEL_SPECS['OOsd2.5-30秒']['duration_options'] == [30]
     spec = Z.MODEL_SPECS['Fseadanco2.0mini']
     assert spec['resolution_options'] == ['720p']
-    with pytest.raises(ApiError, match='支持上限 0'):
+    with pytest.raises(ApiError, match='提交模式不支持'):
         provider.build_video_body(task('Fseadanco2.0mini', extra={'video_refs': ['https://fixture.test/v.mp4']}), spec)
     assert Z.MODEL_SPECS['BBseadanco-1080']['max_audio_refs'] == 5
 

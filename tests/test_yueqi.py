@@ -84,7 +84,8 @@ def test_no_static_models_granted_by_empty_catalog(data, monkeypatch):
 
 def test_catalog_error_does_not_cache_partial_success(monkeypatch):
     p = Y.YueqiProvider(api_key='fixture')
-    data = {'data': [CATALOG['data'][0], dict(id='broken', supported_endpoint_types=['openai-video'])]}
+    data = {'data': [CATALOG['data'][0], dict(id='broken', supported_endpoint_types=['openai-video'],
+                                             request_spec={'capabilities': 'invalid'})]}
     monkeypatch.setattr(p.session, 'request', lambda *a, **k: data)
     for _ in range(2):
         with pytest.raises(ApiError, match='capabilities'):
@@ -126,7 +127,7 @@ def test_refs_order_and_duration_not_clamped(provider):
     assert 'pricing' not in body and 'size' not in body
 
 
-def test_fast_nine_images_are_sent_in_order_and_ten_rejected(provider, monkeypatch, clock):
+def test_fast_nine_images_are_sent_in_order_and_ten_also_forwarded(provider, monkeypatch, clock):
     calls = []
     def request(method, path, **kw):
         calls.append((method, path, kw))
@@ -136,9 +137,8 @@ def test_fast_nine_images_are_sent_in_order_and_ten_rejected(provider, monkeypat
     refs = [f'https://refs.test/{i}.png' for i in range(9)]
     provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs), 'unused.mp4', log=lambda _: None)
     assert len(calls) == 1 and calls[0][2]['json_body']['images'] == refs
-    with pytest.raises(ApiError, match='上限为 9'):
-        provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs + refs[:1]), 'unused.mp4')
-    assert len(calls) == 1
+    provider.generate_video(task(model='seedance-2.0-fast-通用', refs=refs + refs[:1]), 'unused.mp4')
+    assert calls[1][2]['json_body']['images'] == refs + refs[:1]
 
 
 def test_unspecified_modes_are_unknown_not_zero():
@@ -147,7 +147,7 @@ def test_unspecified_modes_are_unknown_not_zero():
     assert Y.model_options({'modes': ['text']})['max_refs'] is None
 
 
-@pytest.mark.parametrize('kw', [dict(refs=['https://refs.test/a.png'] * 10),
+@pytest.mark.parametrize('kw', [
     dict(refs=['data:image/png;base64,abc']), dict(refs=['C:/a.png']),
     dict(extra={'video_refs': 'https://refs.test/v.mp4'}), dict(extra={'start_frame': 'https://refs.test/a.png'}),
     dict(extra={'generate_audio': False}), dict(prompt=''), dict(duration=0), dict(duration=5.5)])
@@ -263,3 +263,79 @@ def test_missing_id_does_not_retry_generation(provider, monkeypatch):
     with pytest.raises(ApiError) as got:
         provider.generate_video(task(), 'unused.mp4', log=lambda _: None)
     assert got.value.err_code == 'submit_uncertain' and len(calls) == 1
+
+
+def test_failed_create_and_reused_id_confirm_once_then_allow_new_attempt(provider, monkeypatch, clock, tmp_path):
+    from types import SimpleNamespace
+    from core import cloud_config, produce
+    rows = iter([
+        {'id': 'old-yq', 'status': 'failed'},
+        {'status': 'failed', 'error': {'message': 'model not found'}},
+        {'id': 'old-yq', 'status': 'failed'},
+        {'status': 'failed'},
+        {'code': 0, 'message': 'success', 'data': {'task_id':'old-yq', 'status':'failed',
+                                                  'fail_reason':'model not found'}},
+        {'id': 'new-yq', 'status': 'completed', 'url': 'https://cdn.test/new.mp4'},
+    ])
+    calls, logs = [], []
+    def request(method, path, **kwargs):
+        calls.append((method, path))
+        return next(rows)
+    monkeypatch.setattr(provider.session, 'request', request)
+    monkeypatch.setattr(provider.session, 'save_item', lambda *args, **kwargs: None)
+    monkeypatch.setattr(produce.probe, 'have_output', lambda path: True)
+    monkeypatch.setattr(cloud_config, 'owner', lambda: '')
+    pj = SimpleNamespace(root=str(tmp_path))
+    item = {'output':'EP06-SEG02.mp4', 'key':'EP06-SEG02'}
+    def attempt():
+        rec = submitted.load(pj.root, item['output'])
+        return produce._deliver(pj, item, 'unused.mp4', provider, rec, meta={'provider':'yueqi'},
+            run=lambda: provider.generate_video(task(), 'unused.mp4', log=logs.append),
+            log=logs.append, cancel=None, interval=20, timeout=120)
+    for count in (1, 2):
+        with pytest.raises(ApiError, match='model not found') as failure:
+            attempt()
+        assert failure.value.err_code == 'provider_task_failed'
+        assert submitted.load(pj.root, item['output']) is None
+        assert calls.count(('POST', '/v1/videos')) == count
+        assert clock[0] == 0
+    assert ('GET', '/v1/video/generations/old-yq') in calls
+    assert any('与此前失败的任务号相同' in line for line in logs)
+    assert all('等待结果地址' not in line for line in logs)
+    assert attempt()['task_id'] == 'new-yq'
+    assert calls.count(('POST', '/v1/videos')) == 3
+
+
+def test_wrapped_reason_on_resume_without_extra_posts(provider, monkeypatch, clock):
+    calls, logs = [], []
+    def request(method, path, **kwargs):
+        calls.append((method, path))
+        return {'message': 'success', 'data': {'status':'failed', 'fail_reason':'模型不可用'}}
+    monkeypatch.setattr(provider.session, 'request', request)
+    with pytest.raises(ApiError, match='模型不可用') as failure:
+        provider.resume({'task_id':'existing-yq'}, 'unused.mp4', log=logs.append)
+    assert failure.value.provider_task_failed
+    assert calls == [('GET', '/v1/videos/existing-yq')]
+    assert '续查任务' in logs[0] and clock[0] == 0
+
+
+@pytest.mark.parametrize('fallback', [
+    ApiError('network error'), {'data':{'status':'failed','task_id':'other','fail_reason':'wrong'}},
+    {'data':{'status':'processing','fail_reason':'pending'}},
+])
+def test_unconfirmed_failure_keeps_original_id(provider, monkeypatch, clock, fallback):
+    calls, logs = [], []
+    def request(method, path, **kwargs):
+        calls.append((method, path))
+        if path.startswith('/v1/videos/'):
+            return {'status':'failed', 'message':'success'}
+        if isinstance(fallback, Exception):
+            raise fallback
+        return fallback
+    monkeypatch.setattr(provider.session, 'request', request)
+    with pytest.raises(ApiError, match='原 ID 已保留') as failure:
+        provider.resume({'task_id':'test-wait'}, 'unused.mp4', poll_timeout=21, log=logs.append)
+    assert not submitted.finished(failure.value)
+    assert all(m == 'GET' for m, _ in calls)
+    assert calls.count(('GET','/v1/video/generations/test-wait')) == 1
+    assert all('等待结果地址' not in line for line in logs)

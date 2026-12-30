@@ -74,9 +74,6 @@ def test_full_media_submit_poll_download_and_resume_without_resubmit(model, monk
 
 @pytest.mark.parametrize('model', MODELS)
 @pytest.mark.parametrize('changes, message', [
-    ({'refs': ['https://fixture.example/a.png'] * 31}, '参考图最多 30'),
-    ({'extra': {'video_refs': ['https://fixture.example/a.mp4'] * 11}}, '参考视频最多 10'),
-    ({'extra': {'audio_refs': ['https://fixture.example/a.mp3'] * 11}}, '参考音频最多 10'),
     ({'resolution': '1080p'}, '清晰度'),
     ({'extra': {'video_refs': ['local.mp4']}}, '公网'),
 ])

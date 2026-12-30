@@ -1,6 +1,10 @@
 """Manual diagnostic reports. Only start()/retry from the UI can send a report."""
+import hashlib
 import json
+from pathlib import Path
 import platform
+import socket
+import ssl
 import threading
 import time
 import uuid
@@ -11,6 +15,9 @@ from .request_trace import safe
 
 _lock = threading.Lock()
 _busy = set()
+_checking = threading.Lock()
+_network_errors = {'timeout': TimeoutError, 'dns': socket.gaierror, 'tls': ssl.SSLError,
+                   'certificate': ssl.SSLCertVerificationError, 'tls_eof': ssl.SSLEOFError}
 
 
 @contextmanager
@@ -90,12 +97,73 @@ def capture(owner, device, rid, reason, hours):
     return body
 
 
-def start(manager, body):
-    owner = owner_of(manager)
-    retry_id = body.get('report_id')
+def _options(body):
     reason, hours = body.get('reason', 'task'), body.get('hours', 1)
     if reason not in ('task', 'network', 'interface', 'other') or type(hours) is not int or hours not in (1, 24):
         raise ValueError('请选择问题类型和最近 1 小时或 24 小时')
+    return reason, hours
+
+
+def export_local(manager, body):
+    owner = owner_of(manager)
+    rid = str(uuid.uuid4())
+    report = capture(owner, manager.device_id(), rid, *_options(body))
+    report['device'] = hashlib.sha256(report.pop('device_id').encode()).hexdigest()[:16]
+    for event in report['events']:
+        event.pop('host', None)
+        (event.get('details') or {}).pop('proxy_host', None)
+    if owner != owner_of(manager):
+        raise ValueError('账号已切换，请重新导出')
+    folder = Path.home() / 'Downloads'
+    try:
+        folder.mkdir(exist_ok=True)
+        path = folder / f'Studio-report-{rid}.json'
+        with path.open('x', encoding='utf-8') as file:
+            json.dump(report, file, ensure_ascii=False, indent=2)
+    except OSError:
+        raise ValueError('无法写入用户目录下的 Downloads 文件夹，请检查权限和剩余空间') from None
+    return {'filename': path.name, 'count': len(report['events'])}
+
+
+def network_check(manager, body):
+    from . import cloud_config, network_check as checks, providers
+    owner = owner_of(manager)
+    pid = body.get('provider', '')
+    if not isinstance(pid, str):
+        raise ValueError('请选择已分配的服务商')
+    targets = {'login': checks.LOGIN}
+    if pid:
+        if pid not in cloud_config.assigned_ids() or pid not in providers.REGISTRY:
+            raise ValueError('请先选择已分配的服务商')
+        targets['provider'] = checks.provider_target(cloud_config.provider(pid, {})['base_url'])
+    if not _checking.acquire(blocking=False):
+        raise ValueError('正在检测网络，请稍候')
+    try:
+        results = checks.run(targets)
+        if owner != owner_of(manager):
+            raise ValueError('账号已切换，请重新检测')
+        for name, rows in results.items():
+            label = '登录服务' if name == 'login' else '服务商'
+            for index, row in enumerate(rows, 1):
+                for stage, ms in (row['ms'] or {'local': 0}).items():
+                    error = row.get('error', '') if stage == row['stage'] else ''
+                    details = dict(provider=safe(pid) if name == 'provider' else '',
+                                   stage='request', method='GET' if stage == 'http' else '', proxy_mode='direct',
+                                   endpoint=f'网络检测 {label} 第{index}次 {stage.upper()}',
+                                   result_state=error or 'ok', error_code=error,
+                                   http_status=row.get('status', 0) if stage == 'http' else 0)
+                    D.emit(owner, 'local', f'network.{name}.{stage}', time.monotonic()-ms/1000,
+                           error=_network_errors.get(error, OSError)() if error else None,
+                           details=details, local_only=True)
+        return results
+    finally:
+        _checking.release()
+
+
+def start(manager, body):
+    owner = owner_of(manager)
+    retry_id = body.get('report_id')
+    reason, hours = _options(body)
     with _lock:
         if any(uid == owner[0] for uid, _ in _busy):
             raise ValueError('已有日志正在上报，请稍候')
@@ -130,6 +198,22 @@ def start(manager, body):
     return {'report_id': rid, 'state': 'collecting', 'message': '已开始收集，完成后将显示服务器接收结果'}
 
 
+def _deliver_report(manager, owner, rid, payload):
+    # The server deduplicates by (user, report_id). Only retry the frozen
+    # payload while this user-initiated send is running.
+    for attempt in range(3):
+        try:
+            return manager.send_client_report(payload, owner[0])
+        except Exception as exc:
+            if attempt == 2 or getattr(exc, 'status', 0) not in (502, 503, 504):
+                raise
+            message = f'发送暂未成功，正在重试（第 {attempt+1}/2 次）'
+            with connect(owner[2]) as db:
+                db.execute('UPDATE manual_reports SET message=? WHERE id=? AND owner=?',
+                           (message, rid, owner[0]))
+            time.sleep((1, 3)[attempt])
+
+
 def _send(manager, owner, rid, reason, hours, payload):
     state, message = 'error', '日志暂存失败，请检查本机数据目录后重试'
     try:
@@ -139,7 +223,7 @@ def _send(manager, owner, rid, reason, hours, payload):
                        (json.dumps(payload, ensure_ascii=False), 'sending', '正在发送日志', rid, owner[0]))
         try:
             try:
-                result = manager.send_client_report(payload, owner[0])
+                result = _deliver_report(manager, owner, rid, payload)
             except Exception as exc:
                 if getattr(exc, 'status', 0) != 422 or not any('timing' in e for e in payload.get('events', [])):
                     raise
@@ -147,7 +231,7 @@ def _send(manager, owner, rid, reason, hours, payload):
                 compatible = copy.deepcopy(payload)
                 for event in compatible['events']:
                     event.pop('timing', None)
-                result = manager.send_client_report(compatible, owner[0])
+                result = _deliver_report(manager, owner, rid, compatible)
         except Exception as exc:
             code = getattr(exc, 'status', 0)
             auth_message = {
@@ -164,7 +248,7 @@ def _send(manager, owner, rid, reason, hours, payload):
                        '日志上报鉴权未通过（HTTP 401），请重新登录同一账号后重试' if code == 401 else
                        '日志上报被拒绝（HTTP 403），请管理员检查访问权限；本次日志已保留' if code == 403 else
                        '服务端拒绝报告格式，请管理员检查客户端与服务端版本' if code in (413, 422) else
-                       '日志发送未确认成功，请检查连接后点击重试；重试不会重复创建报告'))
+                       '日志发送未确认成功，可重试同一份报告，或点击“导出本地日志”保留本次发送记录'))
             raise
         if result.get('received') is not True or result.get('report_id') != rid:
             message = '服务端未确认接收，点击重试可继续发送同一份报告'

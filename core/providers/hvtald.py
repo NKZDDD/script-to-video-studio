@@ -182,6 +182,7 @@ class HvtaldProvider(Provider):
             "default_base_url": self.default_base_url,
             "supports": list(self.supports),
             "video": {
+                "reference_media_types": ["image"],
                 "models": ["即梦国际版"],
                 "default_model": "即梦国际版",
                 "ratios": RATIOS,
@@ -518,7 +519,7 @@ class HvtaldProvider(Provider):
             "deviceId": self.creds["device_id"],
             "token": self.creds["token"],
             "actionId": action_id or _action_id(),
-            "imgs": refs[:MAX_REFS],
+            "imgs": refs,
             "prompt": prompt,
             "webDavUrl": self.creds["webdav_url"],
             "user": self.creds["user"],

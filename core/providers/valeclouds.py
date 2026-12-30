@@ -157,6 +157,7 @@ class ValeCloudsProvider(Provider):
                          "图片模型与可用尺寸以实时目录为准。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS, "default_model": "seedance-2.5-official",
                 "ratios": _SIX + ["3:2", "2:3", "auto"],
                 # 不在本地收敛秒数：档位随模型和渠道变化，按模型名猜只会把能用的秒数改坏。
@@ -233,13 +234,6 @@ class ValeCloudsProvider(Provider):
         refs = list(task.refs or [])
         videos = list(task.extra.get("video_refs") or task.extra.get("videos") or [])
         audios = list(task.extra.get("audio_refs") or task.extra.get("audios") or [])
-        limit = _VIDEO_OPTIONS.get(model) or {}
-        for got, cap, label in ((refs, limit.get("max_refs"), "参考图"),
-                                (videos, limit.get("max_video_refs"), "参考视频"),
-                                (audios, limit.get("max_audio_refs"), "参考音频")):
-            if cap is not None and len(got) > cap:
-                raise ApiError(f"NY {model} 最多 {cap} 个{label}，本任务有 {len(got)} 个；"
-                               "不能静默丢素材，否则人物/运镜绑定会丢失", kind=TASK_FATAL)
 
         body: dict = {"model": model, "prompt": task.prompt,
                       "duration": max(1, int(task.duration or 10))}

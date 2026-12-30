@@ -100,10 +100,11 @@ def test_new_channels_send_original_seconds_and_all_materials(offer):
     ("maxReferenceVideos", {"extra": {"video_refs": ["https://cdn.example/v.mp4"]}}),
     ("maxReferenceAudios", {"extra": {"audio_refs": ["https://cdn.example/a.mp3"]}}),
 ])
-def test_live_zero_reference_limits_never_restore_legacy_allowance(field, kwargs):
+def test_live_zero_is_advisory_for_array_fields(field, kwargs):
     offer = dict(OFFERS[2], **{field: 0})
     calls = []
     p = _provider(calls, [offer])
-    with pytest.raises(Exception, match="最多 0 张|不支持.*参考"):
-        p.generate_video(VideoTask(prompt="test", model=offer["videoDisplayName"], **kwargs), "out.mp4")
-    assert not any(method == "POST" for method, _, _ in calls)
+    extra = dict(kwargs.get("extra", {}), video_durations=[3], audio_durations=[3])
+    p.generate_video(VideoTask("test", model=offer["videoDisplayName"], refs=kwargs.get("refs", []), extra=extra), "out.mp4")
+    payload = next(kw["json_body"] for method, path, kw in calls if path.endswith("/tasks"))
+    assert len(payload["materials"]) == 1

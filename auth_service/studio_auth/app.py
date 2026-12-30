@@ -155,6 +155,8 @@ def create_app(settings=None, *, clock=None):
     app.include_router(quota_router)
     from .billing_api import router as billing_router
     app.include_router(billing_router)
+    from .reconciliation import router as reconciliation_router
+    app.include_router(reconciliation_router)
     from .task_center import router as tasks_router
     app.include_router(tasks_router)
     from .provisioning import router as provisioning_router

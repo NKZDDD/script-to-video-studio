@@ -42,9 +42,10 @@ def isolated(tmp_path, monkeypatch):
 
 def test_all_existing_adapters_and_dependencies_load_without_builtin_imports():
     bundle = build('test')
-    assert len(bundle['providers']) == 29
+    assert {p['module'] for p in bundle['providers']} == set(P._BUILTIN_ORDER)
     classes = C.load(bundle)
     assert set(classes) == {p['id'] for p in bundle['providers']}
+    assert set(C.load(select(bundle, {'ake', 'chenhuan'}))) == {'ake', 'chenhuan'}
     assert not {pid:P._check(cls) for pid,cls in classes.items() if P._check(cls)}
     banana = select(bundle, {'chaomo_banana'})
     assert set(banana['modules']) == {'chaomo','chaomo_banana'}
@@ -58,7 +59,7 @@ def test_monitor_bundle_rules_match_real_model_request_paths(monkeypatch):
     b = build('monitor-compat')
     rules = read_catalog(b)
     classes = C.load(b)
-    assert len(rules) == 29
+    assert set(rules) == set(classes)
     supported = 0
     for pid, cls in classes.items():
         if 'reason' in rules[pid]:
@@ -81,7 +82,7 @@ def test_monitor_bundle_rules_match_real_model_request_paths(monkeypatch):
         wire = dict(spec, provider=pid, secret=secret, key_name='检测 Key', revision='a'*64)
         assert validate_config({'protocol':1, 'monitors':[wire]})[0]['url'] == spec['url']
         supported += 1
-    assert supported == 27
+    assert supported == len(classes) - 2
 
 
 def test_refresh_atomic_swap_live_instance_and_rollback(isolated):
@@ -169,14 +170,15 @@ from core import providers
 assert providers.REGISTRY == {}
 class DenyBuiltins(importlib.abc.MetaPathFinder):
  def find_spec(self, name, *args):
+  if name == 'core.sizes' and 'classes' not in globals(): raise ImportError(name)
   if name.startswith('core.providers.') and name != 'core.providers.base': raise ImportError(name)
 sys.meta_path.insert(0,DenyBuiltins())
 from core.cloud_adapters import load
 classes=load(json.load(open(sys.argv[1],encoding='utf-8')))
-assert len(classes)==29
+assert set(classes) == set(providers._BUILTIN_ORDER)
 providers.activate_remote(classes,'test')
 from server import app
-assert len(app.caps_of({}))==29
+assert {cap['id'] for cap in app.caps_of({})} == set(classes)
 '''
     r=subprocess.run([sys.executable,'-c',script,str(f)],env=dict(os.environ,STV_MANAGED_ADAPTERS='1',STV_DATA_DIR=str(isolated/'data')),
                      capture_output=True,text=True,timeout=45)

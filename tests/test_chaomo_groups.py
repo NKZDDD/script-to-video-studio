@@ -26,9 +26,9 @@ def test_key_group_independent_of_resolution(model, resolution):
 
 
 @pytest.mark.parametrize("model,field",
-    [(m, "size") for m in NATIVE_SIZED_MODELS + TH_SIZED_MODELS] +
+    [(m, "size") for m in (*NATIVE_SIZED_MODELS, *TH_SIZED_MODELS, "gpt-image-2.6-sunburst")] +
     [(m, "image_size") for m in ("gemini-3-pro-image-preview-th", "gemini-3.1-flash-image-preview-th",
-                                 "gemini-nano-banana-2.1-th", "nano-banana-2.1-th")])
+                                 "gemini-nano-banana-2.1-th", "nano-banana-2.1-th", "gemini-nano-banana-3")])
 @pytest.mark.parametrize("resolution", ["1K", "2K", "4K"])
 @pytest.mark.parametrize("edit", [False, True])
 def test_actual_request_sends_resolution_and_keeps_ratio(monkeypatch, model, field, resolution, edit):
@@ -63,6 +63,17 @@ def test_gemini_th_resolution_choices_for_bound_models():
         assert options[model]["default_resolution"] == "1K"
         assert options[model]["resolutions"] == ["512", "1K", "2K", "4K"]
     assert options["gemini-3-pro-image-preview-th"]["resolutions"] == ["1K", "2K", "4K"]
+    assert options["gemini-nano-banana-3"]["resolutions"] == ["1K", "2K", "4K"]
+
+
+def test_sunburst_resolution_for_bound_model():
+    model = "gpt-image-2.6-sunburst"
+    cap = model_catalog.apply_catalog(ChaomoProvider().capabilities(),
+                                      {"rows": [{"id": model}], "strict": True}, "key")
+    assert cap["image"]["models"] == [model]
+    options = cap["image"]["model_options"][model]
+    assert options["resolutions"] == ["1K", "2K", "4K"]
+    assert options["default_resolution"] == "1K"
 
 
 def test_old_snapshot_does_not_hide_unified_models():

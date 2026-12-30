@@ -182,7 +182,8 @@ def test_manual_edit_export_contains_all_referenced_prompt_files(pj):
             assert archive.read(task["prompt_ref"]) == A.inside(pj.root, task["prompt_ref"]).read_bytes()
 
 
-def test_h3_production_preview_accepts_more_than_old_four_or_ten_refs(pj):
+@pytest.mark.parametrize("model", ["minimax_h3", "future-video-model"])
+def test_ake_production_preview_passes_image_and_video_refs_after_refresh(pj, model):
     from core.model_catalog import apply_catalog
     from core.providers.ake import AkeProvider
     plan = plan_for(pj, count=12)
@@ -194,9 +195,12 @@ def test_h3_production_preview_accepts_more_than_old_four_or_ten_refs(pj):
                             "reference_images": [{"asset_id": t["key"], "file_ref": t["output"], "image_n": i}
                                                  for i, t in enumerate(plan["asset_tasks"], 1)]}]
     publish(pj, plan); A.scan(pj)
-    cap = apply_catalog(AkeProvider().capabilities(), {"rows": [{"id": "minimax_h3", "max_images": 4}]}, "test")
+    videos = [f"https://cdn.example/{i}.mp4" for i in range(12)]
+    write_json(pj.p("07_检查与记录", "reference-videos.json"), {"05_分段视频/video.mp4": videos})
+    cap = apply_catalog(AkeProvider().capabilities(), {"rows": [{"id": model, "max_images": 4,
+                        "capability_schema": {"max_reference_videos": 0}}]}, "test")
     write_json(pj.p("07_检查与记录", "production-settings.json"),
-               {"video": {"provider": "ake", "model": "minimax_h3"}})
+               {"video": {"provider": "ake", "model": model}})
     result = R.preview(pj, {}, CAPS + [cap], resolve)
     assert not result["blocked"]
     assert result["todo"] == 13

@@ -224,8 +224,7 @@ def test_remote_ref_also_goes_through_size_check_and_never_gets_auth(provider, m
 
 @pytest.mark.parametrize("changes", [
     {"prompt": ""}, {"prompt": "字" * 3001}, {"model": "wrong-model"},
-    {"ratio": "2:3"}, {"refs": ["r"] * 11}, {"extra": {"gallery_ids": [True]}},
-    {"refs": ["r"] * 10, "extra": {"gallery_ids": [21]}},
+    {"ratio": "2:3"}, {"extra": {"gallery_ids": [True]}},
     {"extra": {"shield": "true"}}, {"extra": {"video_refs": ["v.mp4"]}},
 ])
 def test_invalid_task_fails_before_upload_or_paid_submission(provider, monkeypatch, changes):
@@ -367,3 +366,14 @@ def test_missing_submit_receipt_stops_automatic_same_provider_retry(provider, mo
     with pytest.raises(ApiError, match="订单号 stv-") as caught:
         provider.generate_video(VideoTask("cat", duration=30), "out.mp4")
     assert caught.value.kind == TASK_FATAL
+
+
+def test_image_and_gallery_arrays_reach_creation_above_ten(provider, monkeypatch):
+    refs = [f"https://example.test/{i}.png" for i in range(15)]
+    send = Mock(return_value={"job_id": "fixture"})
+    monkeypatch.setattr(provider, "_upload", lambda ref, *_a, **_kw: ref)
+    monkeypatch.setattr(provider, "_request", send)
+    monkeypatch.setattr(provider, "_follow", lambda *a, **kw: {"task_id": "fixture"})
+    provider.generate_video(VideoTask("cat", refs=refs, extra={"gallery_ids": [4, 5]}), "out.mp4")
+    assert send.call_args.kwargs["obj"]["images"] == refs
+    assert send.call_args.kwargs["obj"]["gallery_ids"] == [4, 5]

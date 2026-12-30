@@ -204,6 +204,7 @@ class KunjiProvider(Provider):
                          "8:1/4:1/1:4/1:8 超宽只有香蕉2支持。出图 URL 只存 15 分钟。",
             },
             "video": {
+                "reference_media_types": ['image'],
                 "models": VIDEO_MODELS,
                 "default_model": "veo-3.1-fast-generate-preview",
                 "ratios": VIDEO_RATIOS,
@@ -341,11 +342,7 @@ class KunjiProvider(Provider):
         if multi:
             # 文档：多参考图必须 -ref 模型；比例固定 16:9。
             # **秒数不再本地强制 8 秒** —— 用户选多少发多少，真超范围由服务商拒绝。
-            if "-ref" not in model:
-                raise ApiError(
-                    f"多参考图必须用 veo-3.1-generate-preview-ref，当前是 {model}。",
-                    status=0, kind="task_fatal")
-            if ratio != "16:9":
+            if model in VIDEO_MODELS and ratio != "16:9":
                 log(f"坤鸡 veo 多参考图固定 16:9，已把 {ratio} 纠正")
                 ratio = "16:9"
 

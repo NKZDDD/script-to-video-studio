@@ -7,7 +7,7 @@ import threading
 import uuid
 import weakref
 
-from . import agent_projects as A, audio_refs, video_inputs
+from . import agent_projects as A, audio_refs, submitted, video_inputs
 from .incremental_files import ConcurrentChange, Reader, signature
 from .local_timing import count, stage, timed_lock, record_failure
 from .store import read_json
@@ -34,6 +34,8 @@ class Inputs:
         self.reader = Reader()
         self.paths = {}
         self.outputs = {}
+        self._submission_names = None
+        self._absent = set()
         self.controls = set()
         self.control_stamps = {}
         self.data = None
@@ -88,6 +90,26 @@ class Inputs:
             if path in self.controls:
                 self.control_stamps.setdefault(path, stamp)
 
+    def _list_submitted(self):
+        folder = self.pj.p('07_检查与记录', 'submitted')
+        try:
+            count('directories_scanned')
+            return {os.path.normcase(name) for name in os.listdir(folder)}
+        except FileNotFoundError:
+            return set()
+
+    def submission(self, rel):
+        # One shared-drive listing replaces a negative stat for every
+        # unsubmitted task. Positive hits still use the consistent reader.
+        with stage('submitted_scan'):
+            if self._submission_names is None:
+                self._submission_names = self._list_submitted()
+            name = os.path.normcase(os.path.basename(submitted._path(self.pj.root, rel)))
+            if name not in self._submission_names:
+                self._absent.add(name)
+                return None
+            return submitted.load(self.pj.root, rel)
+
     def output(self, rel):
         if rel in self.outputs:
             count('outputs_reused')
@@ -112,6 +134,8 @@ class Inputs:
                     if signature(path) != stamp:
                         raise ConcurrentChange('input_changed')
                 if not controls_only:
+                    if self._absent and not self._absent.isdisjoint(self._list_submitted()):
+                        raise ConcurrentChange('input_changed')
                     for rel, (stamp, _, _) in self.outputs.items():
                         if signature(self.paths[rel]) != stamp:
                             raise ConcurrentChange('output_changed')

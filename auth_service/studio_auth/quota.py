@@ -14,6 +14,11 @@ CREATE TABLE IF NOT EXISTS quota_attempts(
     user_id TEXT NOT NULL, event_id TEXT NOT NULL, application TEXT NOT NULL,
     owner TEXT NOT NULL, cycle TEXT NOT NULL, state TEXT NOT NULL,
     PRIMARY KEY(user_id,event_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS quota_held ON quota_attempts(user_id,event_id) WHERE state='held';
+-- Open reservations only. Keep the legacy six-column ledger readable on rollback.
+CREATE TABLE IF NOT EXISTS quota_opened(
+    user_id TEXT NOT NULL,event_id TEXT NOT NULL,created INTEGER NOT NULL,
+    PRIMARY KEY(user_id,event_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS quota_totals(
     owner TEXT NOT NULL, cycle TEXT NOT NULL, user_id TEXT NOT NULL,
     held INTEGER NOT NULL DEFAULT 0, spent INTEGER NOT NULL DEFAULT 0,
@@ -146,22 +151,33 @@ def reserve(db, uid, application, event_id, now):
     if info['remaining'] <= 0:
         raise AuthError(409, 'quota_exhausted', '当前账号可用生成次数为 0，请联系管理员或主账号追加；任务尚未提交')
     db.execute("INSERT INTO quota_attempts VALUES(?,?,?,?,?,'held')", (uid, event_id, application, info['owner'], info['cycle']))
+    db.execute("INSERT INTO quota_opened VALUES(?,?,?)", (uid, event_id, now))
     db.execute('INSERT INTO quota_totals(owner,cycle,user_id,held) VALUES(?,?,?,1) '
                'ON CONFLICT(owner,cycle,user_id) DO UPDATE SET held=held+1', (info['owner'], info['cycle'], uid))
+
+
+def settle(db, uid, application, event_id, status):
+    """Close a limited attempt once, against the original team and cycle."""
+    if status not in ('failed', 'completed'):
+        return
+    attempt = db.execute("SELECT owner,cycle,application FROM quota_attempts WHERE user_id=? AND event_id=? AND state='held'",
+                         (uid, event_id)).fetchone()
+    if not attempt or attempt['application'] != application:
+        return
+    closed = db.execute("UPDATE quota_attempts SET state=? WHERE user_id=? AND event_id=? AND state='held'",
+                        (status, uid, event_id))
+    if not closed.rowcount:
+        return
+    db.execute("DELETE FROM quota_opened WHERE user_id=? AND event_id=?", (uid, event_id))
+    db.execute('UPDATE quota_totals SET held=held-1,spent=spent+? WHERE owner=? AND cycle=? AND user_id=?',
+               (int(status == 'completed'), attempt['owner'], attempt['cycle'], uid))
 
 
 def reconcile(db, uid, event_id):
     from . import billing
     billing.reconcile(db, uid, event_id)
-    attempt = db.execute("SELECT owner,cycle,application FROM quota_attempts WHERE user_id=? AND event_id=? AND state='held'",
-                         (uid, event_id)).fetchone()
-    if not attempt:
-        return
-    row = db.execute("""SELECT status FROM reconciled_usage WHERE user_id=? AND event_id=?
-                        AND json_extract(payload,'$.application')=? AND json_extract(payload,'$.resumed')=0""",
-                     (uid, event_id, attempt['application'])).fetchone()
-    if not row or row['status'] not in ('failed', 'completed'):
-        return
-    db.execute('UPDATE quota_attempts SET state=? WHERE user_id=? AND event_id=?', (row['status'], uid, event_id))
-    db.execute('UPDATE quota_totals SET held=held-1,spent=spent+? WHERE owner=? AND cycle=? AND user_id=?',
-               (int(row['status'] == 'completed'), attempt['owner'], attempt['cycle'], uid))
+    row = db.execute("""SELECT status,json_extract(payload,'$.application') AS app
+                        FROM reconciled_usage WHERE user_id=? AND event_id=?
+                        AND json_extract(payload,'$.resumed')=0""", (uid, event_id)).fetchone()
+    if row:
+        settle(db, uid, row['app'], event_id, billing.confirmed_status(db, uid, event_id, row['status']))

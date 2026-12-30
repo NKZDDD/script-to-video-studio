@@ -164,7 +164,8 @@ def test_cangyuan_banana_uses_quality_and_https_json_refs():
 
 
 @pytest.mark.parametrize('model,maximum', [('gpt-image-2',9), ('gpt-image-2.5-flare-4k',16),
-    ('gemini-nano-banana-2.1',14), ('doubao-seedream-5-0-pro',10), ('grok-imagine-image',8), ('midjourney-v7',5)])
+    ('gemini-nano-banana-2.1',14), ('gemini-nano-banana-3',14),
+    ('doubao-seedream-5-0-pro',10), ('grok-imagine-image',8), ('midjourney-v7',5)])
 def test_cangyuan_reference_counts_are_per_model(model, maximum):
     refs = [f'https://cdn.invalid/{i}.png' for i in range(maximum)]
     p = CangyuanProvider()

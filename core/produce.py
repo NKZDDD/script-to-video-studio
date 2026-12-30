@@ -1101,10 +1101,11 @@ def make_video_worker(pj: Project, provider_cfg: dict,
                     f"`Image N = SBPKG_..._SHEET_B`，顺序和上面传的一致。")
         task = video_inputs.overlay(pj, audio_refs.overlay(pj, task))
         videos = video_inputs.urls(task)
+        from .model_catalog import effective_video_options
         video_cap = task.get('_video_capability') or {}
         if videos and not video_cap:
             block = prov.capabilities().get('video', {})
-            video_cap = dict(block, **block.get('model_options', {}).get(model, {}))
+            video_cap = effective_video_options(block, model)
         try:
             video_inputs.validate(task, video_cap)
         except ValueError as exc:
@@ -1114,7 +1115,7 @@ def make_video_worker(pj: Project, provider_cfg: dict,
             audio_cap = task.get('_audio_capability')
             if audio_cap is None:
                 video_cap = prov.capabilities().get('video', {})
-                audio_cap = dict(video_cap, **video_cap.get('model_options', {}).get(model, {}))
+                audio_cap = effective_video_options(video_cap, model)
             try:
                 audio_refs.validate(pj, task, audio_cap, provider_cfg.get('upload') or {})
             except ValueError as exc:

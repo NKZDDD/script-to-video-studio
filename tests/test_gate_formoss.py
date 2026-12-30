@@ -48,8 +48,7 @@ def test_channel_inherits_parameters_and_keeps_full_model_in_submission_and_resu
     assert [c[1] for c in calls].count('/api/multimodal/create_task') == 1
     assert all(c[2] == {'model': model, 'taskId': 'existing-test-id'} for c in calls[1:])
     task.refs.append('https://cdn.example/too-many.png')
-    with pytest.raises(ApiError):
-        p.build_video_body(task, model)
+    assert [r['value'] for r in p.build_video_body(task, model)['inputs'] if r['name'] == 'image_url'] == task.refs
 
 
 def test_old_personal_catalog_keeps_aliases_but_managed_catalog_is_authoritative():

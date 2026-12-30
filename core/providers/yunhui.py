@@ -123,6 +123,7 @@ class YunhuiProvider(Provider):
             "default_base_url": self.default_base_url,
             "supports": list(self.supports),
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS,
                 "default_model": DEFAULT_MODEL,
                 "ratios": RATIO_HINTS,
@@ -177,17 +178,6 @@ class YunhuiProvider(Provider):
         ratio = task.ratio or "9:16"
 
         problems = []
-        for got, cap, what in ((images, MAX_IMAGES, "图片"),
-                               (videos, MAX_VIDEOS, "视频"),
-                               (audios, MAX_AUDIOS, "音频")):
-            if len(got) > cap:
-                problems.append(f"{what}素材最多 {cap} 个，收到 {len(got)} 个")
-        total = len(images) + len(videos) + len(audios)
-        if total > MAX_MEDIA_TOTAL:
-            # 文档单列的一条，容易漏：三类各自都没超，合计也可能超。
-            problems.append(f"图片+音频+视频合计最多 {MAX_MEDIA_TOTAL} 个，"
-                            f"收到 {total} 个（图{len(images)}/音频{len(audios)}/"
-                            f"视频{len(videos)}）")
         # 素材只收 HTTPS URL 或 data: 开头的 Base64 数据地址，裸路径不行。
         bad = [r for r in images + videos + audios
                if not str(r).startswith(("https://", "http://", "data:"))]

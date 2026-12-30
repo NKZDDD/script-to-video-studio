@@ -55,9 +55,8 @@ def test_described_image_and_audio_limits_keep_payload_order(monkeypatch, model,
     p.generate_video(t, 'unused.mp4', log=lambda _: None)
     assert calls[0]['images'] == refs and calls[0].get('audio_urls', []) == audio
     t.refs = refs + ['https://refs.test/extra.png']
-    with pytest.raises(ApiError, match='上限'):
-        p.generate_video(t, 'unused.mp4')
-    assert len(calls) == 1
+    p.generate_video(t, 'unused.mp4')
+    assert calls[1]['images'] == t.refs
 
 
 @pytest.mark.parametrize('model,extra', [
@@ -70,13 +69,16 @@ def test_described_image_and_audio_limits_keep_payload_order(monkeypatch, model,
     ('新seedance2.0-933', {'audio_refs': ['https://refs.test/a.mp3'] * 4}),
     ('seedance-2.0-fast-通用', {'video_refs': ['https://refs.test/v.mp4'], 'audio_refs': ['https://refs.test/a.mp3']}),
 ])
-def test_unsupported_inputs_never_create_a_task(monkeypatch, model, extra):
+def test_single_reference_type_can_exceed_advertised_count(monkeypatch, model, extra):
     p = YueqiProvider()
-    p._specs = copy.deepcopy(SPECS)
-    monkeypatch.setattr(p.session, 'request', lambda *a, **kw: pytest.fail('must reject before POST'))
-    t = VideoTask(model=model, prompt='test', duration=5, ratio='9:16', refs=['https://refs.test/a.png'], extra=extra)
-    with pytest.raises(ApiError):
-        p.generate_video(t, 'unused.mp4')
+    t = VideoTask("test", model=model, ratio="9:16", duration=5, refs=["https://refs.test/a.png"], extra=extra)
+    if "video_refs" in extra and "audio_refs" in extra:
+        with pytest.raises(ApiError, match="二选一"):
+            p.build_video_body(t, SPECS[model])
+    else:
+        b = p.build_video_body(t, SPECS[model])
+        assert b.get("video_urls", []) == extra.get("video_refs", [])
+        assert b.get("audio_urls", []) == extra.get("audio_refs", [])
 
 
 def test_vidu_requires_a_reference_image():
@@ -95,8 +97,7 @@ def test_newly_allowed_video_references_are_preserved_and_limited(model, limit):
     body = p.build_video_body(t, SPECS[model])
     assert body['video_urls'] == videos
     t.extra['video_refs'] = videos + ['https://refs.test/extra.mp4']
-    with pytest.raises(ApiError, match='上限'):
-        p.build_video_body(t, SPECS[model])
+    assert p.build_video_body(t, SPECS[model])['video_urls'] == t.extra['video_refs']
 
 
 def test_new_933_advertises_portrait_and_does_not_rewrite_landscape():

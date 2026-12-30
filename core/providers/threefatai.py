@@ -36,6 +36,7 @@ _VIDEO_OPTIONS = {
     "SD 2.5 · 特价按次": {
         "durations": list(range(5, 31)), "ratios": _SIX, "resolutions": ["1080p"]},
     "GK-video-3.5": {
+        "supports_video_refs": False,
         "durations": list(range(1, 16)), "ratios": ["16:9", "9:16", "1:1", "3:2", "2:3"],
         "resolutions": ["480p", "720p"]},
     "MiniMax H3 · 官方直连": {
@@ -138,6 +139,8 @@ class ThreeFatProvider(Provider):
                          "参考图本机/data URI 先上传换 file_id，公网链接直接用 image_urls。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
+                "supports_video_refs": True,
                 "models": VIDEO_MODELS, "default_model": "SD 2.5 · 特价按次",
                 "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "3:2", "2:3", "adaptive"],
                 # 本地不夹秒数：档位以各模型 limits 为准，真超范围让服务端拒绝。
@@ -220,9 +223,6 @@ class ThreeFatProvider(Provider):
         audios = list(task.extra.get("audio_refs") or task.extra.get("audios") or [])
         if model == "GK-video-3.5" and not refs:
             raise ApiError("三胖 GK-video-3.5 必须带首帧参考图，不接受纯文生", kind=TASK_FATAL)
-        if len(refs) > 30:
-            raise ApiError(f"三胖 {model} 最多 30 张参考图，本任务有 {len(refs)} 张；"
-                           "不能静默裁图，否则人物绑定会丢失", kind=TASK_FATAL)
         if cancel and cancel():
             raise ApiError("已取消", kind=TASK_FATAL)
 

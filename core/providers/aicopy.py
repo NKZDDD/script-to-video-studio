@@ -124,7 +124,7 @@ def _seconds_for(model: str, sec: int) -> int:
 
 
 def _ref_caps(model: str) -> tuple:
-    """各族参考素材上限 (图, 视频, 音频)。超上限的部分**不发**，别让上游拒整个任务。"""
+    """各族参考素材能力 (图, 视频, 音频)，仅供展示，提交时保留原始数组。"""
     br = branch_of(model)
     if br == "sd25":
         return 30, 10, 10
@@ -186,13 +186,18 @@ class AicopyProvider(Provider):
                          "模型名带中文，是这家自己的叫法，别改。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS,
                 "default_model": "sd2.0-720满血-不卡脸（按秒）",
                 "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
                 "durations": [4, 5, 6, 8, 10, 12, 15, 20, 29],
                 "default_duration": 10,
                 "resolutions": [""],
-                "model_options": {**{m: {"max_audio_refs": _ref_caps(m)[2]} for m in VIDEO_MODELS}, "sd2.5-720均衡版": {
+                "model_options": {**{m: {
+                    "max_audio_refs": _ref_caps(m)[2],
+                    "supports_video_refs": _ref_caps(m)[1] > 0 and m not in DUAL_SINGLE_ONLY
+                        and m not in HORSE_MODELS,
+                } for m in VIDEO_MODELS}, "sd2.5-720均衡版": {
                     "durations": list(range(4, 30)), "max_refs": 30,
                     "max_video_refs": 10, "max_audio_refs": 10, "resolutions": ["720p"]}},
                 "max_refs": 30,
@@ -253,8 +258,7 @@ class AicopyProvider(Provider):
     def build_video_body(self, task: VideoTask) -> tuple:
         """统一接口的 body（文档 2026-08-19）。返回 (创建路径, body, 轮询路径)。
 
-        所有模型一套形状；模型族的差别只剩时长夹取、参考上限和模式限制
-        （见 _seconds_for / _ref_caps）—— 那些是上游的限制，网关替不了。
+        按模型选择时长与首尾帧参数，普通参考素材原样提交。
         """
         model = task.model or "sd2.0-720满血-不卡脸（按秒）"
         br = branch_of(model)
@@ -275,13 +279,6 @@ class AicopyProvider(Provider):
         if br == "sd900" and not refs:
             raise ApiError("sd-720满血-900（不售后）只支持多参考图，至少要 1 张。",
                            status=0, kind="task_fatal")
-        if len(refs) > 1 and model in DUAL_SINGLE_ONLY:
-            raise ApiError(
-                f"{model} 只支持文生和单首帧，给了 {len(refs)} 张图。"
-                f"多参考请排给 933 或 sd-2.0 惊喜渠道的单位。",
-                status=0, kind="task_fatal")
-
-        icap, vcap, acap = _ref_caps(model)
         body = {"model": model, "prompt": prompt,
                 "seconds": _seconds_for(model, int(task.duration or 10))}
         extra = {}
@@ -295,11 +292,11 @@ class AicopyProvider(Provider):
             body["input_reference"] = {"url": refs[0]}     # 单首帧走顶层字段
         elif refs:
             extra["reference_images"] = [{"url": r, "role": "reference_image"}
-                                         for r in refs[:icap]]
+                                         for r in refs]
         if vids:
-            extra["reference_videos"] = [{"url": v} for v in vids[:vcap]]
+            extra["reference_videos"] = [{"url": v} for v in vids]
         if auds:
-            extra["reference_audios"] = [{"url": a} for a in auds[:acap]]
+            extra["reference_audios"] = [{"url": a} for a in auds]
         if extra:
             body["extra"] = extra
         return "/v1/videos", body, "/v1/videos/{id}"

@@ -79,7 +79,7 @@ try:
 except ImportError:
     submitted = None
 
-PATCH_VERSION = "20261111.1"
+PATCH_VERSION = "20261223.1"
 Q10_MODEL = "Q10-SD2.5 全参"
 MX_MODEL = "SD2.5720MX"
 RUNNING_STATES = getattr(_api, "RUNNING_STATES", (
@@ -246,7 +246,23 @@ for _res in ("480p", "720p"):
     CURRENT_SPEC["seedance-2.5-2全参-" + _res] = (
         "standard", (4, 30), [_res], [], 30, 10, 10,
         "全参：支持视频编辑；最多30图/10视频/10音频。公开时长4–30秒仅作选项提示，实际提交不截断。")
+# /api/pricing 公布支持视频输入的新增渠道，沿用全站标准接口。
+CURRENT_SPEC.update({
+    "W-SD20-720p-933": ("standard", (5, 15), ["720p"], [], 9, 3, 3, ""),
+    "Seedance2.5-JL": ("standard", (4, 30), ["720p"], [], 30, 10, 10, ""),
+    "seedance-2.0-tj": ("standard", (4, 15), ["720p"], [], 9, 3, 3, ""),
+    "seedance-2.6-flash-pro": ("standard", (4, 30), ["720p"], [], 10, 5, 5, "参考视频须搭配参考图"),
+    "kling-video-v4-720p": ("standard", (3, 30), ["720p"], [], 10, 5, 0, ""),
+    "kling-video-v4-1080p": ("standard", (3, 30), ["1080p"], [], 10, 5, 0, ""),
+})
 SPEC.update(CURRENT_SPEC)
+
+# 支持视频且未公布数量时，批量客户端需要独立的布尔标记。
+VIDEO_REFERENCE_UNCAPPED = {
+    "SD 2.5", "seedance-2.5-480p", "seedance-2.0-fastJL", "seedance-2.0-miniJL", "seedance-2.0JL",
+    "seedance-2.5-deal-720", "seedance_v2.5-101010", "seedance_v2.5-301010", "seedance_v2.0-933",
+    "video-editing",
+}
 
 # 2026-09-14 实拉 `/v1/models` 确认**已经下线**的（选中就是 404）。
 # 留个名字在这儿，是因为老项目的 tasks.json 里可能还存着它们 ——
@@ -579,6 +595,7 @@ class JulunProvider(Provider):
                          "0.04 元/张，失败不扣费。size 按 OpenAI 语义透传，不支持的值会 400。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS,
                 "catalog_keep_models": list(CURRENT_SPEC) + [MX_MODEL],
                 "default_model": "sd2.5",
@@ -589,16 +606,21 @@ class JulunProvider(Provider):
                 "max_refs": 30,
                 "ref_mode": "url",
                 "model_options": {
-                    m: dict(
+                    **{m: {"supports_video_refs": True} for m in UNSPECED if m in VIDEO_REFERENCE_UNCAPPED},
+                    **{m: dict(
                         **({"durations": list(s[1][2]) if len(s[1]) > 2 else list(range(s[1][0], s[1][1] + 1))}
                            if s[1] and s[1][1] is not None else {}),
                         **({"resolutions": list(s[2])} if s[2] else {}),
                         **({"ratios": list(s[3])} if s[3] else {}),
                         **({"max_refs": s[4]} if s[4] is not None else {"max_refs": None, "refs_unlimited": True}),
                         **({"max_video_refs": s[5]} if s[5] is not None else {}),
+                        supports_video_refs=bool(s[5]) or m in VIDEO_REFERENCE_UNCAPPED,
                         **({"max_audio_refs": s[6]} if s[6] is not None else {}),
+                        reference_media_types=(["image"] if s[0] in ("simple", "grok") or
+                                               (s[0] == "openai_refs" and m != MX_MODEL)
+                                               else ["image", "video", "audio"]),
                         notes=s[7],
-                    ) for m, s in SPEC.items() if m not in RETIRED
+                    ) for m, s in SPEC.items() if m not in RETIRED},
                 },
                 "specs": {m: {"format": s[0], "duration": s[1], "resolutions": s[2],
                               "ratios": s[3], "max_images": s[4], "max_videos": s[5],
@@ -654,7 +676,7 @@ class JulunProvider(Provider):
     def build_video_body(self, task: VideoTask, *, log=None) -> tuple:
         """按模型所属格式拼 body，并在提交前校验规格。返回 (路径, body)。"""
         model = task.model or "sd2.5"
-        fmt, _rule, res_list, ratios, cap_i, cap_v, cap_a, note = spec_of(model)
+        fmt, _, res_list, ratios, _, _, _, note = spec_of(model)
         if not (task.prompt or "").strip():
             raise ApiError("巨轮 prompt 必填", status=0, kind="task_fatal")
 
@@ -695,8 +717,8 @@ class JulunProvider(Provider):
         problems = []
         if model in ("SD2.5-JL", "SDFAST-JL", "SDMINI-JL", "minimax-h3 2k", "minimax-h3 768p") and not refs:
             problems.append("该型号文档要求至少 1 张参考图")
-        if model.startswith("JL-minimax-video-h3-") and len(refs) + len(vids) + len(auds) > 12:
-            problems.append("参考图片、视频和音频合计最多 12 项")
+        if model == "seedance-2.6-flash-pro" and vids and not refs:
+            problems.append("该型号的参考视频必须搭配参考图")
         if model == "sd2.5_30" and any(os.path.splitext(urlsplit(str(a)).path)[1].lower() not in ('', '.mp3') for a in auds):
             problems.append("sd2.5_30 的参考音频必须是 MP3 直链，请先转换后上传")
         # **表外的模型不校验。** 没有它的规格，每一条校验都是拿编出来的数去拦 ——
@@ -709,18 +731,12 @@ class JulunProvider(Provider):
                     f"图{len(refs)}、视频{len(vids)}、音频{len(auds)}）。"
                     f"不合法的话平台会回 400，那是响的；"
                     f"要把它变成有校验的，去 core/providers/julun.py 的 SPEC 加一行。")
-            cap_i = cap_v = cap_a = 10 ** 6
             ratios = []
-        if cap_i is not None and len(refs) > cap_i:
-            problems.append(f"参考图最多 {cap_i} 张，收到 {len(refs)} 张")
-        if vids and cap_v == 0:
-            problems.append(f"{model} 不支持参考视频，收到 {len(vids)} 条")
-        elif cap_v is not None and len(vids) > cap_v:
-            problems.append(f"参考视频最多 {cap_v} 条，收到 {len(vids)} 条")
-        if auds and cap_a == 0:
-            problems.append(f"{model} 不支持参考音频，收到 {len(auds)} 条")
-        elif cap_a is not None and len(auds) > cap_a:
-            problems.append(f"参考音频最多 {cap_a} 条，收到 {len(auds)} 条")
+        if fmt in ("grok", "simple") or (fmt == "openai_refs" and model != MX_MODEL):
+            if vids:
+                problems.append(f"{model} 的提交协议不支持参考视频")
+            if auds:
+                problems.append(f"{model} 的提交协议不支持参考音频")
         if ratios and ratio not in ratios:
             problems.append(f"比例只支持 {'、'.join(ratios)}，收到 {ratio}")
         if res_list and res not in res_list:
@@ -838,8 +854,6 @@ class JulunProvider(Provider):
             path = "/v1/video/generations"           # 文档：h3 推荐这个端点
             body = {"model": model, "prompt": task.prompt, "seconds": sec}
             if refs:
-                # 上面的 cap_i 已校验张数，这里不做截断 ——
-                # 截断等于悄悄少一个人出镜，而且不报错。
                 body["image_urls"] = refs
         return path, body
 

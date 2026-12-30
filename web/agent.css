@@ -32,12 +32,77 @@ html{scroll-padding-top:calc(var(--studio-header-height,90px) + var(--studio-doc
 #studio-agent-prototype dialog{background:var(--rs-surface);color:var(--rs-ink);border:1px solid var(--rs-line);border-radius:16px;padding:24px;width:min(980px,94vw);max-height:88vh}
 #studio-agent-prototype dialog::backdrop{background:#0a193680}
 #studio-agent-prototype #dialog.rv-job-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
-#studio-agent-prototype #dialog.rv-job-dialog>.rv-row{flex-shrink:0;flex-wrap:nowrap;align-items:flex-start}
+#studio-agent-prototype #dialog-window{display:contents}
+#studio-agent-prototype #dialog.rv-job-dialog #dialog-bar{flex-shrink:0;flex-wrap:nowrap;align-items:flex-start}
 #studio-agent-prototype #dialog.rv-job-dialog #dialog-title{min-width:0;overflow-wrap:anywhere;margin-top:0}
 #studio-agent-prototype #dialog.rv-job-dialog #dialog-close{flex-shrink:0}
 #studio-agent-prototype #dialog.rv-job-dialog #dialog-body{min-height:0;overflow:auto;overscroll-behavior:contain}
 #studio-agent-prototype #dialog.rv-job-dialog .rv-caption{overflow-wrap:anywhere}
 #studio-agent-prototype dialog textarea{width:100%;margin:12px 0}
+/* Keep the standard centered editor until the user asks to see the result. */
+#studio-agent-prototype #prompt-capture{margin-left:auto;background:var(--rs-soft);color:var(--rs-blue)}
+#studio-agent-prototype #prompt-edit{resize:none;max-height:max(110px,88vh - 310px)}
+#studio-agent-prototype #prompt-draft{color:var(--rs-red)}
+#studio-agent-prototype #dialog.rv-prompt-capture[open]{
+  --prompt-gap:clamp(12px,1.6vw,28px);
+  position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;
+  margin:0;padding:max(5vh,50vh - 480px) var(--prompt-gap);border:0;border-radius:0;background:var(--rs-bg);overflow:hidden;
+  display:grid;grid-template-columns:minmax(0,52fr) minmax(0,48fr);grid-template-rows:minmax(0,1fr);gap:var(--prompt-gap);
+}
+#studio-agent-prototype .rv-prompt-capture :is(#dialog-window,#prompt-media){
+  min-width:0;min-height:0;background:var(--rs-surface);border:1px solid var(--rs-line);
+  border-radius:14px;box-shadow:0 6px 24px #15294a0d;overflow:hidden;
+}
+#studio-agent-prototype .rv-prompt-capture #dialog-window{display:flex;flex-direction:column}
+#studio-agent-prototype .rv-prompt-capture #dialog-bar{
+  padding:12px 16px;flex:none;flex-wrap:nowrap;gap:8px;border-bottom:1px solid var(--rs-line);
+}
+#studio-agent-prototype .rv-prompt-capture #dialog-bar .rv-button{padding:6px 11px;flex:none}
+#studio-agent-prototype .rv-prompt-capture h3{margin:0;font-size:16px}
+#studio-agent-prototype .rv-prompt-capture #dialog-body{
+  display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 18px 16px;
+}
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-caption{margin:0;font-size:13px;overflow-wrap:anywhere}
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-caption strong{color:var(--rs-ink);font-size:15px}
+#studio-agent-prototype .rv-prompt-capture label[for=prompt-edit],
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-save>.rv-notice{display:none}
+#studio-agent-prototype .rv-prompt-capture #prompt-edit{flex:1 1 0;min-height:105px;max-height:none;margin:0;padding:12px;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-save{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-save details{font-size:13px;color:var(--rs-muted);min-width:0;overflow-wrap:anywhere;max-height:22vh;overflow:auto}
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-save summary{cursor:pointer;padding:8px 0}
+#studio-agent-prototype .rv-prompt-capture .rv-prompt-save .rv-actions{flex:none}
+#studio-agent-prototype .rv-prompt-capture #prompt-media{
+  padding:16px;display:grid;grid-template-rows:auto minmax(100px,1fr) auto minmax(0,auto);gap:12px;overflow:auto;
+}
+#studio-agent-prototype #prompt-media h3 small{display:inline;font-size:12px;font-weight:400;color:var(--rs-muted);margin-left:8px}
+#studio-agent-prototype .rv-prompt-result{min-height:0;position:relative;background:var(--rs-bg);border-radius:10px;overflow:hidden}
+#studio-agent-prototype .rv-prompt-result :is(img,video){position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#studio-agent-prototype .rv-prompt-refs{max-height:36vh;overflow:auto;overscroll-behavior:contain}
+#studio-agent-prototype .rv-prompt-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(86px,20% - 7px),1fr));gap:8px}
+#studio-agent-prototype .rv-prompt-thumbs figure{margin:0;min-width:0;position:relative;border-radius:7px;overflow:hidden;background:var(--rs-bg)}
+#studio-agent-prototype .rv-prompt-thumbs :is(img,span){width:100%;height:clamp(64px,12vh,128px);display:grid;place-items:center;object-fit:contain;font-size:12px;color:var(--rs-muted)}
+#studio-agent-prototype .rv-prompt-thumbs figcaption{position:absolute;left:4px;bottom:4px;padding:1px 5px;font-size:11px;color:white;background:#10233ec9;border-radius:4px}
+#studio-agent-prototype .rv-prompt-refs .rv-badge{max-width:100%;margin:6px 6px 0 0;overflow-wrap:anywhere;white-space:normal}
+@media(min-width:761px){
+  #studio-agent-prototype .rv-prompt-capture .rv-prompt-thumbs:has(figure:nth-child(11)){grid-template-columns:repeat(auto-fill,minmax(min(76px,16.6% - 5px),1fr));gap:5px}
+  #studio-agent-prototype .rv-prompt-capture .rv-prompt-thumbs:has(figure:nth-child(11)) :is(img,span){height:clamp(40px,7vh - 4px,92px)}
+  #studio-agent-prototype .rv-prompt-capture .rv-prompt-refs{max-height:43vh}
+}
+@media(max-width:760px){
+  #studio-agent-prototype #dialog.rv-prompt-capture[open]{
+    grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,42fr) minmax(0,58fr);gap:8px;padding:8px;
+  }
+  #studio-agent-prototype .rv-prompt-capture #prompt-media{padding:10px;gap:8px}
+  #studio-agent-prototype .rv-prompt-capture #dialog-bar,#studio-agent-prototype .rv-prompt-capture #dialog-body{padding:8px 10px;gap:6px}
+  #studio-agent-prototype .rv-prompt-refs{max-height:21vh}
+  #studio-agent-prototype .rv-prompt-thumbs{grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+  #studio-agent-prototype .rv-prompt-thumbs :is(img,span){height:8vh}
+}
+@media(max-width:420px){
+  #studio-agent-prototype #dialog-bar:has(#prompt-capture:not([hidden])){gap:6px}
+  #studio-agent-prototype #dialog-bar:has(#prompt-capture:not([hidden])) h3{font-size:14px;margin:0}
+  #studio-agent-prototype #dialog-bar:has(#prompt-capture:not([hidden])) .rv-button{font-size:12px;padding:6px}
+}
 #studio-agent-prototype pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;font-size:12px}
 #studio-agent-prototype .job-log{background:#111a2b;color:#dce6f6;padding:16px}
 #studio-agent-prototype table{width:100%;border-collapse:collapse;table-layout:fixed}

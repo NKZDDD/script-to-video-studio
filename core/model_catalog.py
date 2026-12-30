@@ -312,6 +312,35 @@ def _from_toplevel(row):
     return out
 
 
+def reference_quantity_options(block, options):
+    """Use the fields the adapter can send. Array length is validated upstream."""
+    media = options.get('reference_media_types', block.get('reference_media_types'))
+    if media is None:
+        return {}
+    slots = options.get('reference_frame_slots')
+    return dict(refs_unlimited='image' in media and slots is None,
+                max_refs=slots if slots is not None else (None if 'image' in media else 0),
+                reference_video_urls_supported='video' in media,
+                max_video_refs=None if 'video' in media else 0,
+                supports_audio_refs='audio' in media,
+                max_audio_refs=None if 'audio' in media else 0,
+                max_total_refs=None, max_asset_refs=None)
+
+
+def effective_video_options(block, model):
+    options = block.get('model_options', {}).get(model) or {}
+    return {**block, **options, **reference_quantity_options(block, options)}
+
+
+def apply_video_reference_policy(cap):
+    block = cap.get('video') or {}
+    if block.get('reference_media_types') is None:
+        return cap
+    models = {name: {**options, **reference_quantity_options(block, options)}
+              for name, options in block.get('model_options', {}).items()}
+    return {**cap, 'video': {**block, **reference_quantity_options(block, {}), 'model_options': models}}
+
+
 def apply_catalog(cap, result, source):
     cap = copy.deepcopy(cap)
     rows = result.get('rows') or [{'id': m} for m in result.get('models', [])]
@@ -365,6 +394,9 @@ def apply_catalog(cap, result, source):
                 # 这一类服务商声明了「参考图张数本地不限制」：清单里的数只是参考，
                 # 合并进来就又会按它拦、按它截断。
                 options.pop('max_refs', None)
+            if block.get('video_refs_unlimited'):
+                options.pop('max_video_refs', None)
+                options.pop('min_video_refs', None)
             if options:
                 block.setdefault('model_options', {}).setdefault(row['id'], {}).update(options)
     cap['model_catalog'] = {'source': source, 'updated_at': result.get('updated_at', ''),
@@ -394,7 +426,7 @@ def capabilities(cfg):
             caps[i] = apply_catalog(cap, current, '当前 Key 拉取')
         elif saved.get(pid, {}).get('ok'):
             caps[i] = apply_catalog(cap, saved[pid], '打包时快照，请按当前 Key 刷新')
-    return caps
+    return [apply_video_reference_policy(cap) for cap in caps]
 
 
 def refresh(pid, cfg):

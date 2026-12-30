@@ -47,6 +47,14 @@ VIDEO_MODELS = [
     "sd2-900", "sd2-fast福利", "sd2-fast-933", "sd2-福利",
     "sd2-720p-福利", "sd2-720p-quan", "gz-sd2-720p",
 ]
+# /api/pricing 的满参渠道。仅支持图或图音的同系列渠道不继承入口。
+VIDEO_REFERENCE_MODELS = (set(VIDEO_MODELS) - {"sd2-900", "sd2.0-720p-903"}) | {
+    "sd2-fast-720p", "sd2-fast-480p", "sd2-kk", "sd2-933-miao", "sd2-full-720p-933",
+    "sd2.6-flash-480p-满参", "sd2.6-flash-480p-tiao", "sd2-full-480p", "wan3-720p-tiao",
+    "sd2.5-720p-flash", "sd2-fast-720p-933", "sd2.6-720p-flash", "sd2.5-720p-tiao",
+    "sd2-full-720p", "sd2.6-720p-tiao", "sd2-mini-480p-933", "sd2-mini-720p-933",
+    "sd2.6-flash-720p-满参",
+}
 # 2026-08-16 实时单价（USD），仅供排优先级链时估成本；结算以实时 /api/pricing 为准
 VIDEO_PRICES = {
     "sd2-mini-480p": 0.028767123287, "sd2-mini-720p": 0.038356164383,
@@ -131,8 +139,10 @@ class XiaobalongProvider(Provider):
                          "HTTP 200 不代表成功：error 非空或 data:[] 都算失败。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "max_audio_refs": MAX_AUDIOS,
                 "models": VIDEO_MODELS,
+                "model_options": {m: {"supports_video_refs": True} for m in sorted(VIDEO_REFERENCE_MODELS)},
                 "default_model": "sd2-720p-933",
                 "prices_usd": VIDEO_PRICES,
                 "ratios": RATIOS,
@@ -236,7 +246,7 @@ class XiaobalongProvider(Provider):
             raise ApiError("小霸龙 prompt 必填且不可为空")
         sec = _fit_duration(model, task.duration, log=log)
 
-        refs = [r for r in (task.refs or []) if _is_remote(r)][:MAX_IMAGES]
+        refs = [r for r in (task.refs or []) if _is_remote(r)]
         dropped = len(task.refs or []) - len(refs)
         if dropped:
             raise ApiError(
@@ -252,9 +262,9 @@ class XiaobalongProvider(Provider):
         if refs:
             body["images"] = refs                     # 纯字符串数组，不能用对象数组
         vids = [v for v in (task.extra.get("video_refs") or task.extra.get("videos") or [])
-                if _is_remote(v)][:MAX_VIDEOS]
+                if _is_remote(v)]
         auds = [a for a in (task.extra.get("audio_refs") or task.extra.get("audios") or [])
-                if _is_remote(a)][:MAX_AUDIOS]
+                if _is_remote(a)]
         if vids:
             body["videos"] = vids                     # videos 优先，别同时发不一致的 reference_videos
         if auds:

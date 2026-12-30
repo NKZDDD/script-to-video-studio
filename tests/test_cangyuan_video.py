@@ -35,8 +35,7 @@ def test_thirty_images_and_audio_not_capped_at_nine():
     assert body['reference_image_urls'] == refs
     assert body['reference_audios'] == task.extra['audio_refs']
     task.refs.append('https://example.test/31.jpg')
-    with pytest.raises(ApiError, match='30'):
-        p.build_video_body(task)
+    assert p.build_video_body(task)['reference_image_urls'] == task.refs
 
 
 @pytest.mark.parametrize('model,duration,extra', [
@@ -197,8 +196,7 @@ def test_added_video_contract_reaches_submit_without_renaming(model, monkeypatch
     assert options['durations'] == list(range(params['duration']['minimum'], params['duration']['maximum'] + 1))
     assert options['resolutions'] == params['resolution']['suggestions']
     task.refs.append('https://example.test/over.jpg')
-    with pytest.raises(ApiError, match='最多'):
-        provider.build_video_body(task)
+    assert provider.build_video_body(task)['reference_image_urls'] == task.refs
     assert len(calls) == 1
 
 
@@ -216,9 +214,12 @@ def test_added_seedance_frames_and_per_model_media_support():
     for model in ('sd17-seedance-2.0', 'sd17-seedance-2.0-2'):
         task = VideoTask('lake', model=model, extra={'audio_refs': [first]})
         assert p.build_video_body(task)['reference_audios'] == [first]
-        task.extra['video_refs'] = [first]
-        with pytest.raises(ApiError, match='reference_videos'):
-            p.build_video_body(task)
+        task.extra['video_refs'] = ['https://example.test/motion.mp4']
+        if model == 'sd17-seedance-2.0':
+            assert p.build_video_body(task)['reference_videos'] == task.extra['video_refs']
+        else:
+            with pytest.raises(ApiError, match='reference_videos'):
+                p.build_video_body(task)
     with pytest.raises(ApiError, match='reference_audios'):
         p.build_video_body(VideoTask('lake', model='sd17-seedance-2.0-3', extra={'audio_refs': [first]}))
     task = VideoTask('lake', model='wan6-wan3.0', extra={'first_image_url': first})

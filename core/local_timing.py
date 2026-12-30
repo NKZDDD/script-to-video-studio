@@ -6,7 +6,8 @@ import time
 
 STAGES = frozenset(('materials', 'references', 'outputs_scan', 'outputs_validate',
                     'history', 'capabilities', 'configuration', 'assemble_response',
-                    'lock_wait', 'json_encode', 'response_write', 'consistency'))
+                    'lock_wait', 'json_encode', 'response_write', 'consistency',
+                    'session_wait', 'session_check', 'adapter_load', 'update_wait', 'submitted_scan'))
 COUNTS = frozenset(('tasks', 'files_read', 'cache_hits', 'directories_scanned',
                     'outputs_checked', 'outputs_reused', 'snapshot_hit', 'refresh_retries'))
 REASONS = frozenset(('input_changed', 'output_changed', 'publication_changed', 'file_missing',
@@ -104,8 +105,8 @@ def count(name, n=1):
 
 
 @contextmanager
-def timed_lock(lock):
-    with stage('lock_wait'):
+def timed_lock(lock, name='lock_wait'):
+    with stage(name):
         lock.acquire()
     try:
         yield

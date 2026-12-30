@@ -57,22 +57,13 @@ class PaisioSeedance25Tests(unittest.TestCase):
         message = str(raised.exception)
         # 秒数不再本地拦：这里只剩比例 / 参考素材 / 公网 URL 三类问题。
         self.assertIn("比例只支持", message)
-        self.assertIn("视频素材最多10条", message)
-        self.assertIn("音频素材最多10条", message)
         self.assertIn("公网", message)
 
-    def test_the_4_1_model_refuses_reference_video_and_audio(self):
-        """模型广场把 seedance2.5-4-1-720p 标成 **10/0/0** —— 它不收参考视频和音频。
-
-        发过去只会被忽略，不报错。与其静默丢掉、让人以为运镜参考生效了，
-        不如在提交前就说清楚。
-        """
-        task = VideoTask(prompt="x", refs=["https://cdn/1.png"], duration=15,
-                         ratio="9:16", model="seedance2.5-4-1-720p",
-                         extra={"videos": ["https://cdn/m.mp4"]})
-        with self.assertRaises(ApiError) as raised:
-            PaisioProvider._video_body(task, task.model)
-        self.assertIn("不支持参考视频", str(raised.exception))
+    def test_the_4_1_model_forwards_reference_video_and_audio(self):
+        t = VideoTask("x", refs=["https://cdn/i.png"], model="seedance2.5-4-1-720p", extra={"videos": ["https://cdn/m.mp4"], "audios": ["https://cdn/a.mp3"]})
+        payload = PaisioProvider._video_body(t, t.model)
+        self.assertEqual(payload["extra_videos"], t.extra["videos"])
+        self.assertEqual(payload["extra_audios"], t.extra["audios"])
 
     def test_the_4_1_model_allows_up_to_ten_images(self):
         task = VideoTask(prompt="x", refs=[f"https://cdn/{i}.png" for i in range(10)],

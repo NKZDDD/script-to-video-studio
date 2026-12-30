@@ -94,6 +94,10 @@ CREATE TABLE IF NOT EXISTS client_observations (
     PRIMARY KEY(user_id,device_hash,flavor)
 );
 CREATE INDEX IF NOT EXISTS client_seen ON client_observations(last_seen_at);
+CREATE TABLE IF NOT EXISTS reconciliation_reviews(
+    case_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, status TEXT NOT NULL,
+    actor TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS usage_recent ON usage_reports(received_at);
 CREATE TABLE IF NOT EXISTS r2_settings (
     id INTEGER PRIMARY KEY CHECK(id=1), config TEXT NOT NULL,
     revision TEXT NOT NULL, enabled INTEGER NOT NULL

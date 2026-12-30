@@ -17,5 +17,15 @@
 </div>
 <div id="message" role="status" hidden></div><main class="rv-main" id="main"><p>正在读取本机项目与服务商配置…</p></main>
 <button id="back-top" class="rv-button rv-back-top" data-action="back-top" aria-label="回到顶部"><span aria-hidden="true">↑</span> 回到顶部</button>
-<dialog id="dialog"><div class="rv-row"><h3 id="dialog-title"></h3><button class="rv-button" id="dialog-close" aria-label="关闭对话框">关闭</button></div><div id="dialog-body"></div></dialog>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div id="dialog-window">
+    <div class="rv-row" id="dialog-bar">
+      <h3 id="dialog-title"></h3>
+      <button type="button" class="rv-button" id="prompt-capture" aria-controls="prompt-media" aria-expanded="false" hidden>截图模式</button>
+      <button type="button" class="rv-button" id="dialog-close" aria-label="关闭对话框">关闭</button>
+    </div>
+    <div id="dialog-body"></div>
+  </div>
+  <aside id="prompt-media" aria-label="当前任务的生成结果与引用素材" hidden></aside>
+</dialog>
 <noscript>请启用 JavaScript 后使用工作台。</noscript></div></body></html>

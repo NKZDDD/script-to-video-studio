@@ -136,6 +136,8 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
     application = request_application(request)
     result = auth.verify(parts[1], body.device_id, application)
     uid = result['user']['id']
+    partial = request.headers.get('x-respect-usage-results') == '1'
+    rejected = []
     auth.rate([('usage:' + uid, 3000)])
     with auth.store.connect(write=True) as db:
         for event in body.events:
@@ -148,8 +150,14 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
                 if previous.get('output_ms') and not payload.get('output_ms'):
                     payload['output_ms'] = previous['output_ms']
                 if previous.get('application', application) != application:
+                    if partial:
+                        rejected.append(event.event_id)
+                        continue
                     raise AuthError(409, 'usage_conflict', '用量记录所属应用不匹配')
                 if any(previous.get(k, '') != payload[k] for k in ('provider', 'model', 'kind', 'source', 'assignment_id', 'key_id', 'key_name', 'started_at', 'resumed')):
+                    if partial:
+                        rejected.append(event.event_id)
+                        continue
                     raise AuthError(409, 'usage_conflict', '用量记录标识冲突')
                 if old['sequence'] >= event.sequence:
                     continue
@@ -158,7 +166,10 @@ def report(body: UsageReport, request: Request, authorization: str = Header(defa
                        (uid, event.event_id, event.sequence, json.dumps(payload), auth.now()))
             from .quota import reconcile
             reconcile(db, uid, event.event_id)
-    return {'ok': True, 'accepted': [e.event_id for e in body.events]}
+    response = {'ok': True, 'accepted': [e.event_id for e in body.events if e.event_id not in rejected]}
+    if partial:
+        response['rejected'] = rejected
+    return response
 
 
 @router.get('/admin/api/users/{name}/usage')

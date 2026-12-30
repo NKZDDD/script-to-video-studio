@@ -4,7 +4,8 @@ from pydantic import Field, field_validator, model_serializer
 from .admin import Body
 
 STAGES = {'materials', 'references', 'outputs_scan', 'outputs_validate', 'history',
-          'capabilities', 'configuration', 'assemble_response', 'lock_wait', 'json_encode', 'response_write', 'consistency'}
+          'capabilities', 'configuration', 'assemble_response', 'lock_wait', 'json_encode', 'response_write', 'consistency',
+          'session_wait', 'session_check', 'adapter_load', 'update_wait', 'submitted_scan'}
 COUNTS = {'tasks', 'files_read', 'cache_hits', 'directories_scanned',
           'outputs_checked', 'outputs_reused', 'snapshot_hit', 'refresh_retries'}
 
@@ -28,7 +29,7 @@ class LocalFailure(Body):
 
 
 class Timing(Body):
-    stages_ms: dict[str, int] = Field(default_factory=dict, max_length=12)
+    stages_ms: dict[str, int] = Field(default_factory=dict, max_length=len(STAGES))
     counts: dict[str, int] = Field(default_factory=dict, max_length=8)
     failure: LocalFailure | None = None
 

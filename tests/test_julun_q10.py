@@ -61,9 +61,6 @@ def test_non_numeric_seconds_rejected(duration):
 
 @pytest.mark.parametrize("kw,match", [
     ({"resolution": "720p"}, "清晰度"), ({"ratio": "1:1"}, "比例"),
-    ({"refs": ["https://example.com/a.png"] * 31}, "参考图最多 30"),
-    ({"extra": {"video_refs": ["https://example.com/a.mp4"] * 11}}, "参考视频最多 10"),
-    ({"extra": {"audio_refs": ["https://example.com/a.wav"] * 11}}, "参考音频最多 10"),
     ({"prompt": "字" * 4501}, "4500 字符"),
 ])
 def test_invalid_fields_have_specific_errors(kw, match):

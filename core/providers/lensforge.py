@@ -76,10 +76,10 @@ _IMAGE_OPTIONS = {
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
-def _reference_limit(offering: dict, field: str, fallback: int) -> int:
+def _reference_limit(offering: dict, field: str, fallback: Optional[int]) -> Optional[int]:
     # 0 是服务商明确关闭参考能力，不能用 `or` 回退到旧快照的非零上限。
     value = offering.get(field)
-    return int(fallback if value is None else value)
+    return fallback if value is None else int(value)
 
 
 def _catalog_schema(offering: dict, media: str) -> dict:
@@ -208,6 +208,7 @@ class LensForgeProvider(Provider):
                          "本机文件先上传换 url，公网链接原样使用。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS,
                 "default_model": "渠道5-seedance2.0",
                 "ratios": VIDEO_RATIOS,
@@ -398,13 +399,8 @@ class LensForgeProvider(Provider):
 
     # -- 视频 --------------------------------------------------------------
     def _media_refs(self, urls: list, durations: list, kind: str, label: str,
-                    limit: int, log: Callable) -> list:
+                    log: Callable) -> list:
         """参考视频/音频 → materials，并保证 durationSeconds 是真实值。"""
-        if urls and not limit:
-            raise ApiError(f"LF 当前方案不支持{label}参考", kind=TASK_FATAL)
-        if len(urls) > limit:
-            raise ApiError(f"LF 当前方案最多 {limit} 个{label}参考，本任务有 {len(urls)} 个",
-                           kind=TASK_FATAL)
         out = []
         for i, url in enumerate(urls):
             if not _remote(url):
@@ -445,10 +441,6 @@ class LensForgeProvider(Provider):
                            kind=TASK_FATAL)
 
         refs = list(task.refs or [])
-        maximum = _reference_limit(offering, "maxReferenceImages", options.get("max_refs", 30))
-        if len(refs) > maximum:
-            raise ApiError(f"LF {model} 最多 {maximum} 张参考图，本任务有 {len(refs)} 张；"
-                           "不能静默裁图，否则人物/场景绑定会丢失。", kind=TASK_FATAL)
         images = [self._upload(ref, i, log) for i, ref in enumerate(refs, 1)]
         materials = [{"type": "image", "role": "reference_image", "url": url}
                      for url in images]
@@ -457,10 +449,10 @@ class LensForgeProvider(Provider):
         audios = list(task.extra.get("audio_refs") or [])
         materials += self._media_refs(
             videos, list(task.extra.get("video_durations") or []), "video", "视频",
-            _reference_limit(offering, "maxReferenceVideos", options.get("max_video_refs", 0)), log)
+            log)
         materials += self._media_refs(
             audios, list(task.extra.get("audio_durations") or []), "audio", "音频",
-            _reference_limit(offering, "maxReferenceAudios", options.get("max_audio_refs", 0)), log)
+            log)
 
         body: dict = {"kind": "video", "offeringId": offering["id"], "prompt": task.prompt,
                       "duration": seconds, "generateAudio": True, "materials": materials}

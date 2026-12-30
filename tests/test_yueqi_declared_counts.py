@@ -56,14 +56,12 @@ def test_declared_limits_in_catalog_and_generation(monkeypatch, model, limits, t
             assert p.build_video_body(task(2), spec).get(field, []) == links(2)
             continue
         assert p.build_video_body(task(maximum), spec).get(field, []) == links(maximum)
-        with pytest.raises(ApiError, match=field):
-            p.build_video_body(task(maximum + 1), spec)
+        assert p.build_video_body(task(maximum + 1), spec)[field] == links(maximum + 1)
     if total:
         t = VideoTask('test', model=model, refs=links(12), extra={'video_refs': links(10), 'audio_refs': links(8)})
         assert len(p.build_video_body(t, spec)['audio_urls']) == 8
         t.refs.append('https://refs.test/extra.png')
-        with pytest.raises(ApiError, match='合计上限为 30'):
-            p.build_video_body(t, spec)
+        assert p.build_video_body(t, spec)['images'] == t.refs
 
 
 def test_current_catalog_matches_offline_reference_limits_for_id_only_clients(monkeypatch):

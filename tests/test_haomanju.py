@@ -119,13 +119,13 @@ class H3Tests(unittest.TestCase):
                                    model="minimax_h3"), "o.mp4")
         self.assertEqual(seen["body"]["seconds"], "30")
 
-    def test_images_capped_at_eight(self):
+    def test_images_above_eight_reach_submission(self):
         p = HaomanjuProvider(api_key="k")
         seen = _stub(p, {"task_id": "t1"})
         p.generate_video(VideoTask(prompt="x", model="minimax_h3",
                                    refs=[f"https://cdn/{i}.jpg" for i in range(12)]),
                          "o.mp4")
-        self.assertEqual(len(seen["body"]["images"]), H3_MAX_IMAGES)
+        self.assertEqual(len(seen["body"]["images"]), 12)
 
     def test_local_refs_rejected_before_paying(self):
         p = HaomanjuProvider(api_key="k")
@@ -167,15 +167,13 @@ class ChatVideoTests(unittest.TestCase):
         self.assertEqual(parts[0]["type"], "text")
         self.assertEqual(parts[1]["image_url"]["url"], URLS[0])
 
-    def test_veo_frame_mode_caps_at_two_images(self):
-        """★ firefly-veo31-* 是帧模式（1=首帧、2=首尾帧）；多图要换 -ref- 模型。"""
+    def test_chat_video_preserves_every_image_part(self):
         p = HaomanjuProvider(api_key="k")
-        _stub(p, self.REPLY)
-        with self.assertRaises(ApiError) as e:
-            p.generate_video(VideoTask(prompt="x", refs=URLS + ["https://cdn/c.jpg"],
-                                       model="firefly-veo31-4s-16x9-1080p"), "o.mp4")
-        self.assertEqual(e.exception.kind, TASK_FATAL)
-        self.assertIn("firefly-veo31-ref", str(e.exception))
+        seen = _stub(p, self.REPLY)
+        refs = URLS + ["https://cdn/c.jpg"]
+        p.generate_video(VideoTask("x", refs=refs, model="firefly-veo31-4s-16x9-1080p"), "o.mp4")
+        parts = seen["body"]["messages"][0]["content"]
+        self.assertEqual([r["image_url"]["url"] for r in parts if r["type"] == "image_url"], refs)
 
     def test_veo_ref_mode_allows_three(self):
         p = HaomanjuProvider(api_key="k")

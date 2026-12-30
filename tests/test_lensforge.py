@@ -182,19 +182,20 @@ class LensForgeTests(unittest.TestCase):
         finally:
             mod._measured_seconds = old
 
-    def test_too_many_reference_images_fails_instead_of_dropping(self):
-        p = _provider([])
+    def test_all_reference_images_reach_creation(self):
+        calls = []
+        p = _provider(calls)
         refs = [f"https://cdn.example/{i}.png" for i in range(10)]
-        with self.assertRaisesRegex(Exception, "最多 9 张"):
-            p.generate_video(VideoTask(prompt="x", refs=refs, duration=5,
-                                       model="渠道5-seedance2.0"), "out.mp4")
+        p.generate_video(VideoTask("x", refs=refs, model="渠道5-seedance2.0"), "out.mp4")
+        payload = next(kw["json_body"] for method, path, kw in calls if path.endswith("/tasks"))
+        self.assertEqual([r["url"] for r in payload["materials"]], refs)
 
-    def test_video_model_without_reference_video_rejects_it(self):
-        p = _provider([])
-        with self.assertRaisesRegex(Exception, "不支持视频参考"):
-            p.generate_video(VideoTask(prompt="x", duration=5, model="渠道5-seedance2.0",
-                                       extra={"video_refs": ["https://cdn.example/r.mp4"]}),
-                             "out.mp4")
+    def test_catalog_zero_allows_measured_reference_video(self):
+        calls = []
+        p = _provider(calls)
+        p.generate_video(VideoTask("x", model="渠道5-seedance2.0", extra={"video_refs": ["https://cdn.example/r.mp4"], "video_durations": [3]}), "out.mp4")
+        payload = next(kw["json_body"] for method, path, kw in calls if path.endswith("/tasks"))
+        self.assertEqual(payload["materials"][0]["durationSeconds"], 3)
 
     def test_image_posts_offering_id_and_mapped_size(self):
         calls = []

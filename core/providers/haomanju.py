@@ -148,7 +148,10 @@ class HaomanjuProvider(Provider):
                          "`1536x1152` 是这家独有的尺寸。",
             },
             "video": {
-                "model_options": {m: {"max_audio_refs": H3_MAX_AUDIOS if branch_of(m) == "h3" else 0} for m in VIDEO_MODELS},
+                "reference_media_types": ['image', 'audio'],
+                "model_options": {m: {"reference_media_types": ["image", "audio"] if branch_of(m) == "h3" else ["image"],
+                                      "reference_frame_slots": 1 if branch_of(m) == "omni" else None}
+                                  for m in VIDEO_MODELS},
                 "models": VIDEO_MODELS,
                 "default_model": "minimax_h3",
                 "ratios": H3_RATIOS,
@@ -178,6 +181,8 @@ class HaomanjuProvider(Provider):
         if not (task.prompt or "").strip():
             raise ApiError("好漫剧 prompt 必填", status=0, kind="task_fatal")
 
+        if br != "h3" and (task.extra.get("audio_refs") or task.extra.get("audios")):
+            raise ApiError(f"{model} 当前协议没有参考音频字段，请切换模型", kind="task_fatal")
         if br == "grok":
             return self._grok(task, dest, model, refs, log=log, cancel=cancel,
                               poll_interval=poll_interval, poll_timeout=poll_timeout)
@@ -203,7 +208,7 @@ class HaomanjuProvider(Provider):
                  ("size", (None, size)), ("seconds", (None, seconds)),
                  ("resolution_name", (None, "720p"))]
         used, dropped = 0, 0
-        for i, r in enumerate(refs[:GROK_MAX_REFS], 1):
+        for i, r in enumerate(refs, 1):
             got = _to_bytes(r, i)
             if got:
                 files.append(("input_reference[]", got))
@@ -245,9 +250,10 @@ class HaomanjuProvider(Provider):
             "resolution": (task.resolution or "768p") if (task.resolution or "768p") in H3_RESOLUTIONS else "768p",
         }
         if urls:
-            body["images"] = urls[:H3_MAX_IMAGES]
-        auds = [a for a in (task.extra.get("audio_refs") or task.extra.get("audios") or [])
-                if str(a).startswith("http")][:H3_MAX_AUDIOS]
+            body["images"] = urls
+        auds = list(task.extra.get("audio_refs") or task.extra.get("audios") or [])
+        if any(not str(a).startswith(("http://", "https://")) for a in auds):
+            raise ApiError("参考音频需要公网 HTTP(S) 链接", kind="task_fatal")
         if auds:
             body["audios"] = auds
 
@@ -278,10 +284,10 @@ class HaomanjuProvider(Provider):
         ratio = "landscape" if (task.ratio or "9:16") == "16:9" else "portrait"
         body = {"model": model, "prompt": task.prompt, "aspect_ratio": ratio}
         url_refs = [r for r in refs if str(r).startswith(("http://", "https://"))]
-        if url_refs:
-            body["image"] = url_refs[0]              # 文档只给了单张 image
-            if len(url_refs) > 1:
-                log(f"Omni-flash 只收单张参考图，已用第 1 张（忽略 {len(url_refs) - 1} 张）")
+        if refs:
+            if len(url_refs) != len(refs) or len(url_refs) != 1:
+                raise ApiError("Omni-flash 使用单首帧字段，请选用支持多图的接口", kind="task_fatal")
+            body["image"] = url_refs[0]
         if task.duration:
             body["duration"] = int(task.duration)
 
@@ -348,18 +354,6 @@ class HaomanjuProvider(Provider):
 
     def _chat_video(self, task, dest, model, refs, *, log) -> dict:
         """文档四、五：chat/completions **同步**返回，视频在 `<video src=…>` 里。"""
-        n = len(refs)
-        # ⚠ 判据必须是 `-ref-`，不能写 `"ref" in model` ——
-        # **"firefly" 里就含 "ref"**（fi-ref-ly），那样写帧模式的上限永远不生效。
-        is_ref_mode = "-ref-" in model
-        if is_ref_mode and n > 3:
-            raise ApiError(f"VEO 参考图模式最多 3 张，收到 {n} 张",
-                           status=0, kind="task_fatal")
-        if "veo31" in model and not is_ref_mode and n > 2:
-            raise ApiError(
-                f"VEO **帧模式**最多 2 张（1张=首帧、2张=首尾帧），收到 {n} 张。"
-                f"要多图参考请换 firefly-veo31-ref-* 模型。",
-                status=0, kind="task_fatal")
 
         if refs:
             parts = [{"type": "text", "text": task.prompt}]
@@ -370,7 +364,7 @@ class HaomanjuProvider(Provider):
             content = task.prompt        # 文档：无图时 content 是纯字符串
 
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
-        log(f"好漫剧 chat视频 {model}: 参考图{n}张（同步等待）")
+        log(f"好漫剧 chat视频 {model}: 参考图{len(refs)}张（同步等待）")
         data = self.session.request("POST", "/v1/chat/completions", json_body=body,
                                     retries=1, timeout=900)
         url = extract_video_url(data)

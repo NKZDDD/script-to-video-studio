@@ -115,14 +115,11 @@ class FamilyKnowledgeTests(unittest.TestCase):
         _, b, _ = body(prompt="x", model="某个没见过的新模型", duration=29)
         self.assertEqual(b["seconds"], 29)
 
-    def test_ref_caps_differ_by_family(self):
-        many = [f"https://cdn/{i}.jpg" for i in range(35)]
-        _, b25, _ = body(prompt="x", model="sd-2.5-720p不卡脸(按秒)", refs=many)
-        self.assertEqual(len(b25["extra"]["reference_images"]), 30)   # sd-2.5 吃 30
-        _, b2, _ = body(prompt="x", model="sd2.0-720满血-不卡脸（按秒）", refs=many)
-        self.assertEqual(len(b2["extra"]["reference_images"]), 9)     # sd2.0 吃 9
-        _, bg, _ = body(prompt="x", model="grok-imagine-1.0-video", refs=many)
-        self.assertEqual(len(bg["extra"]["reference_images"]), 7)     # grok 吃 7
+    def test_all_families_forward_every_image(self):
+        refs = [f"https://cdn/{i}.jpg" for i in range(35)]
+        for model in ("sd-2.5-720p不卡脸(按秒)", "sd2.0-720满血-不卡脸（按秒）", "grok-imagine-1.0-video"):
+            _, payload, _ = body(prompt="x", model=model, refs=refs)
+            self.assertEqual([r["url"] for r in payload["extra"]["reference_images"]], refs)
 
     def test_volcano_refuses_text_to_video(self):
         with self.assertRaises(ApiError):
@@ -132,9 +129,9 @@ class FamilyKnowledgeTests(unittest.TestCase):
         with self.assertRaises(ApiError):
             body(prompt="x", model="sd-720满血-900（不售后）", refs=[])
 
-    def test_happyhorse_surprise_rejects_multi(self):
-        with self.assertRaises(ApiError):
-            body(prompt="x", model="快乐马1.1（不卡脸）惊喜渠道", refs=U)
+    def test_happyhorse_surprise_forwards_multi(self):
+        _, result, _ = body(prompt="x", model="快乐马1.1（不卡脸）惊喜渠道", refs=U)
+        self.assertEqual([row["url"] for row in result["extra"]["reference_images"]], U)
 
 
 class RefFormTests(unittest.TestCase):

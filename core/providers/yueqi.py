@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from collections import deque
 import re
 import time
 from urllib.parse import quote, urljoin, urlsplit
@@ -238,7 +239,7 @@ def _declared_reference_limits(row):
 
 def model_options(spec, model=''):
     modes = spec.get('modes') or []
-    multi = 'multi_reference' in modes
+    multi = not modes or 'multi_reference' in modes
     # 未声明上限时不锁 0：参考素材是否可用由服务商目录和提交校验决定。
     image_limit = spec.get('max_images')
     minimum, maximum = spec.get('min_duration'), spec.get('max_duration')
@@ -262,6 +263,7 @@ def model_options(spec, model=''):
     for flag, limit in (('supports_audio_refs', 'max_audio_refs'), ('reference_video_urls_supported', 'max_video_refs')):
         if options[limit] is not None or limit in rules or limit in declared:
             options[flag] = bool(options[limit])
+    options['supports_video_refs'] = options['reference_video_urls_supported']
     return options
 
 
@@ -294,10 +296,25 @@ def _result(data):
     return ''
 
 
+_FAILED = ('failed', 'cancelled', 'canceled')
+# Diagnostic hint only. Never use a previous failure to clear a new pending ID.
+_recent_failures = deque(maxlen=512)
+
+
 def _state(data):
     if isinstance(data, dict) and isinstance(data.get('data'), dict):
         return dict(data, **data['data'])
     return data if isinstance(data, dict) else {}
+
+
+def _failure_reason(state):
+    for key in ('fail_reason', 'error', 'error_message', 'error_detail', 'reason', 'message'):
+        value = state.get(key)
+        if isinstance(value, dict):
+            value = value.get('message') or value.get('detail') or value.get('code')
+        if isinstance(value, str) and value.strip().lower() not in ('', 'ok', 'success', 'failed', 'null'):
+            return value.strip()
+    return ''
 
 
 class YueqiProvider(Provider):
@@ -319,11 +336,16 @@ class YueqiProvider(Provider):
         specs = self._specs if self._specs is not None else MODEL_CAPABILITIES
         return dict(id=self.id, name=self.name, default_base_url=self.default_base_url,
                     supports=['video'], video=dict(
+                        reference_media_types=['image', 'video', 'audio'],
                         models=list(specs), default_model=next(iter(specs), ''),
                         ratios=RATIOS, durations=[], default_duration=5,
                         resolutions=['480p', '720p', '1080p'], max_refs=None,
                         max_video_refs=None, max_audio_refs=None, ref_mode='url',
-                        model_options={k: model_options(v, k) for k, v in specs.items()},
+                        model_options={
+                            **({k: {'supports_video_refs': True} for k in ('happywan稳定版', 'happywan按秒')}
+                               if self._specs is None else {}),
+                            **{k: model_options(v, k) for k, v in specs.items()},
+                        },
                         notes='参数以当前 Key 的模型能力为准。秒数原样提交，不夹取；参考素材需公网链接。'
                               '每 20 秒查询原任务，完成生成后可能还需等待转存。'))
 
@@ -338,9 +360,10 @@ class YueqiProvider(Provider):
                     continue
                 if 'openai-video' not in (row.get('supported_endpoint_types') or []):
                     continue
-                spec = (row.get('request_spec') or {}).get('capabilities')
+                request_spec = row.get('request_spec') or {}
+                spec = request_spec.get('capabilities', {}) if isinstance(request_spec, dict) else None
                 if not isinstance(spec, dict):
-                    raise ApiError('YQ 视频模型缺少 request_spec.capabilities，请更新服务商目录', kind=TASK_FATAL)
+                    raise ApiError('YQ 模型 capabilities 格式无效，请重新刷新目录', kind=TASK_FATAL)
                 specs[str(row['id'])] = dict(spec, declared_refs=_declared_reference_limits(row))
             self._specs = specs
         return self._specs
@@ -352,6 +375,9 @@ class YueqiProvider(Provider):
             schema = dict(durations=opts['durations'], aspect_ratios=opts['ratios'], resolutions=opts['resolutions'])
             for source, target in (('max_refs', 'max_reference_images'), ('max_video_refs', 'max_reference_videos'), ('max_audio_refs', 'max_reference_audios')):
                 schema[target] = opts[source]
+            # 批量版会把在线目录合并到内置型号。区分无数量上限与明确禁用。
+            if opts['max_video_refs'] is None and opts['supports_video_refs']:
+                schema['reference_types'] = ['IMAGE', 'VIDEO'] + (['AUDIO'] if opts['supports_audio_refs'] else [])
             if 'min_refs' in opts:
                 schema['min_reference_images'] = opts['min_refs']
             if 'max_total_refs' in opts:
@@ -382,18 +408,15 @@ class YueqiProvider(Provider):
         if task.resolution:
             body['resolution'] = task.resolution
         opts, extra = model_options(spec, task.model), task.extra or {}
-        groups = [('images', task.refs or [], 'max_refs'),
-                  ('video_urls', extra.get('video_refs') or extra.get('videos') or [], 'max_video_refs'),
-                  ('audio_urls', extra.get('audio_refs') or extra.get('audios') or [], 'max_audio_refs')]
+        groups = [('images', task.refs or []),
+                  ('video_urls', extra.get('video_refs') or extra.get('videos') or []),
+                  ('audio_urls', extra.get('audio_refs') or extra.get('audios') or [])]
         for field in ('start_frame', 'end_frame', 'generate_audio', 'quality', 'negative_prompt'):
             if field in extra and extra[field] is not None and extra[field] != '':
                 raise ApiError(f'YQ 当前文档未声明 {field} 参数；请移除该设置后重试，未提交任务', kind=TASK_FATAL)
-        for field, refs, limit in groups:
+        for field, refs in groups:
             if not isinstance(refs, (list, tuple)):
                 raise ApiError('YQ 参考素材必须是链接列表', kind=TASK_FATAL)
-            maximum = opts[limit]
-            if isinstance(maximum, int) and len(refs) > maximum:
-                raise ApiError(f'YQ {task.model} 的 {field} 上限为 {maximum}，本次 {len(refs)}；未提交、未截断素材', kind=TASK_FATAL)
             if refs:
                 body[field] = [_url(ref) for ref in refs]
         minimum = opts.get('min_refs', 0)
@@ -403,11 +426,6 @@ class YueqiProvider(Provider):
             raise ApiError(f'YQ {task.model} 的参考视频与参考音频需要二选一，请移除其中一类后重试；未提交任务', kind=TASK_FATAL)
         if 'ratios' in REFERENCE_RULES.get(task.model, {}) and task.ratio and task.ratio not in opts['ratios']:
             raise ApiError(f'YQ {task.model} 的比例仅支持 {", ".join(opts["ratios"])}，请修改比例后重试；未提交任务', kind=TASK_FATAL)
-        total = sum(len(refs) for _, refs, _ in groups)
-        maximum = opts.get('max_total_refs')
-        if maximum is not None and total > maximum:
-            raise ApiError(f'YQ {task.model} 的图片、视频、音频参考素材合计上限为 {maximum}，本次 {total}；'
-                           '请减少参考素材后重试，未提交、未截断素材', kind=TASK_FATAL)
         return body
 
     def _content_url(self, path):
@@ -431,10 +449,18 @@ class YueqiProvider(Provider):
     def _retrieve(self, task_id, dest, *, log, cancel, poll_interval, poll_timeout, initial=None):
         path = '/v1/videos/' + quote(str(task_id), safe='')
         submitted.remember(task_id, path=path, content=path + '/content', provider=self.id)
+        repeated = initial is not None and (self.session.base_url, task_id) in _recent_failures
+        if initial is not None:
+            log(f'YQ 新建 POST /v1/videos 返回任务 {task_id}' +
+                ('，与此前失败的任务号相同' if repeated else ''))
+        else:
+            log(f'YQ 续查任务 {task_id}，本次只查询，未提交新任务')
         deadline = time.monotonic() + poll_timeout
         data = initial
+        checked_wrapper = False
         while time.monotonic() < deadline:
             _cancel(cancel)
+            creating = data is not None
             if data is None:
                 try:
                     data = self.session.request('GET', path, retries=1, timeout=max(1, min(60, deadline - time.monotonic())))
@@ -445,12 +471,39 @@ class YueqiProvider(Provider):
                     log(f'YQ 查询暂未成功（HTTP {status_code or "无响应"}），继续查询原任务 {task_id}')
                     data = {}
             state = _state(data)
-            status = str(state.get('status') or state.get('state') or '').lower()
-            reason = state.get('error') or state.get('error_message') or state.get('error_detail') or state.get('reason') or state.get('message')
-            if status in ('failed', 'cancelled', 'canceled') and reason:
-                raise task_failed(state)
-            url = _result(data) if status not in ('failed', 'cancelled', 'canceled') else ''
-            if not url and status not in ('failed', 'cancelled', 'canceled') and state.get('storage_status') == 'stored':
+            status = str(state.get('status') or state.get('state') or '').strip().lower()
+            if creating and (status in _FAILED or repeated):
+                log(f'YQ 创建响应状态 {status or "未知"}，立即查询任务 {task_id} 核实结果')
+                data = None
+                continue
+            if extract_task_id(data) not in ('', str(task_id)):
+                raise ApiError(f'YQ 查询返回的任务号不匹配，已停止取回并保留原任务 {task_id}', kind=TASK_FATAL)
+            if status in _FAILED:
+                reason = _failure_reason(state)
+                # The OpenAI view can omit the reason. Read the documented
+                # wrapper once, without ever submitting another generation.
+                if not reason and not checked_wrapper and time.monotonic() < deadline:
+                    _cancel(cancel)
+                    checked_wrapper = True
+                    try:
+                        wrapped = self.session.request('GET', '/v1/video/generations/' + quote(str(task_id), safe=''),
+                            retries=1, timeout=max(1, min(60, deadline - time.monotonic())))
+                    except (ApiError, ValueError):
+                        wrapped = {}
+                    detail = _state(wrapped)
+                    if (extract_task_id(wrapped) in ('', str(task_id))
+                            and str(detail.get('status', '')).strip().lower() in _FAILED):
+                        reason = _failure_reason(detail)
+                if reason:
+                    _recent_failures.append((self.session.base_url, task_id))
+                    if 'model not found' in reason.lower():
+                        reason += '。YQ 返回模型不存在，请刷新模型列表并切换可用型号，或联系 YQ 核对模型映射'
+                    if repeated:
+                        reason += '。本次新建请求返回了此前失败的任务号，请勿连续重提'
+                    raise task_failed(dict(state, message=reason))
+                log(f'YQ 任务 {task_id} 状态为 {status}，查询暂未给出失败原因，保留原 ID 继续核实')
+            url = _result(data) if status not in _FAILED else ''
+            if not url and status not in _FAILED and state.get('storage_status') == 'stored':
                 try:
                     url = self._content_url(path)
                 except (requests.RequestException, ValueError):
@@ -459,7 +512,8 @@ class YueqiProvider(Provider):
                 _cancel(cancel)
                 self.session.save_item(url, dest, log=log)
                 return dict(task_id=task_id, source=url, provider=self.id)
-            log(f'YQ 任务 {task_id}：{status or "等待状态"} / {state.get("storage_status") or "等待结果地址"}；保留原任务')
+            if status not in _FAILED:
+                log(f'YQ 任务 {task_id}：{status or "等待状态"} / {state.get("storage_status") or "等待结果地址"}；保留原任务')
             until = min(deadline, time.monotonic() + max(20, poll_interval))
             while time.monotonic() < until:
                 _cancel(cancel)
@@ -469,11 +523,15 @@ class YueqiProvider(Provider):
 
     def generate_video(self, task, dest, *, log=print, cancel=None, poll_interval=20, poll_timeout=3600):
         _cancel(cancel)
-        spec = self._read_specs().get(task.model)
-        if spec is None:
-            raise ApiError(f'当前 YQ Key 未授权视频模型 {task.model}，请刷新模型或检查分配', kind=TASK_FATAL)
-        body = self.build_video_body(task, spec)
-        _cancel(cancel)
+        try:
+            spec = self._read_specs().get(task.model)
+            if spec is None:
+                raise ApiError(f'当前 YQ Key 未授权视频模型 {task.model}，请刷新模型或检查分配', kind=TASK_FATAL)
+            body = self.build_video_body(task, spec)
+            _cancel(cancel)
+        except (ApiError, ValueError) as exc:
+            exc.not_submitted = True
+            raise
         log(f'YQ {task.model}：{body["seconds"]} 秒，图 {len(body.get("images", []))} / 视频 {len(body.get("video_urls", []))} / 音频 {len(body.get("audio_urls", []))}')
         # 未声明幂等协议，禁止自动重发可能已经受理的创建请求。
         try:

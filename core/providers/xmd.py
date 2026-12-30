@@ -131,6 +131,7 @@ class XmdProvider(Provider):
             "id": self.id, "name": self.name, "supports": list(self.supports),
             "default_base_url": self.default_base_url,
             "video": {
+                "reference_media_types": ["image"],
                 "models": [MODEL], "default_model": MODEL,
                 "durations": [30], "default_duration": 30, "ratios": RATIOS,
                 "max_refs": MAX_REFS, "max_prompt_chars": 3000, "ref_mode": "bytes",
@@ -277,8 +278,6 @@ class XmdProvider(Provider):
         gallery = extra.get("gallery_ids") or []
         if not isinstance(gallery, list) or any(type(g) is not int or g <= 0 for g in gallery):
             raise ApiError("XMD gallery_ids 必须为正整数数组", kind=TASK_FATAL)
-        if len(task.refs) + len(gallery) > MAX_REFS:
-            raise ApiError("XMD 图片和图库参考合计最多 10 张，请减少参考图后重试", kind=TASK_FATAL)
         if "shield" in extra and type(extra["shield"]) is not bool:
             raise ApiError("XMD shield 必须为 true 或 false", kind=TASK_FATAL)
         if extra.get("video_refs") or extra.get("audio_refs"):

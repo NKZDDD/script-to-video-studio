@@ -74,7 +74,8 @@ class UpdateManager:
         self.allowed = False
         self.code = "checking_version"
         self.gate_message = "正在确认应用版本，请稍候"
-        self.check_lock = threading.Lock()
+        self.check_lock = threading.RLock()
+        self.check_generation = 0
         self.verified_headers = {}
         self.checked_at = None
         self.auto_download_key = None
@@ -91,6 +92,7 @@ class UpdateManager:
         with self.check_lock:
             self._check()
             with self.lock:
+                self.check_generation += 1
                 if (self.phase == "available" and getattr(self, "install_callback", None)
                         and self._download_key() != self.auto_download_key):
                     self.download()
@@ -98,6 +100,29 @@ class UpdateManager:
 
     def _download_key(self):
         return tuple(self.release[k] for k in ("version", "url", "sha256", "bytes")) if self.release else None
+
+    @staticmethod
+    def _latest(info):
+        from . import cloud_diagnostics as diagnostics
+        owner = diagnostics.identity()
+        for attempt in range(2):
+            started = time.monotonic()
+            try:
+                response = requests.get(AUTH_URL + "/api/v1/updates/latest",
+                                        params={"flavor": build_info.only() or "all"},
+                                        headers=headers(info),
+                                        timeout=(10, 20), allow_redirects=False, stream=True)
+                if response.status_code != 200:
+                    diagnostics.emit(owner, 'auth', 'updates.latest', started, status=response.status_code,
+                                     target=AUTH_URL, local_only=True)
+                if attempt or response.status_code not in (502, 503, 504):
+                    return response
+                response.close()
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                diagnostics.emit(owner, 'auth', 'updates.latest', started, error=exc, target=AUTH_URL, local_only=True)
+                if attempt:
+                    raise
+            time.sleep(1)
 
     def _check(self):
         with self.lock:
@@ -114,10 +139,7 @@ class UpdateManager:
             except ValueError as exc:
                 identity_error = str(exc)
                 info = {"version": VERSION, "flavor": build_info.only() or "all", "build_sha256": "damaged"}
-            with requests.get(AUTH_URL + "/api/v1/updates/latest",
-                              params={"flavor": build_info.only() or "all"},
-                              headers=headers(info),
-                              timeout=(10, 20), allow_redirects=False, stream=True) as response:
+            with self._latest(info) as response:
                 if response.status_code == 404:
                     raise ValueError("服务端尚未部署更新接口，请先升级登录服务")
                 if response.status_code != 200:
@@ -168,11 +190,14 @@ class UpdateManager:
         from .studio_login import LoginRequired
         with self.lock:
             fresh = self.allowed and self.checked_at is not None and time.monotonic() - self.checked_at < 60
+            generation = self.check_generation
         if not fresh:
-            self.check()
+            with self.check_lock:
+                if generation == self.check_generation:
+                    self.check()
         with self.lock:
             if not self.allowed:
-                raise LoginRequired(self.code, self.gate_message, 426)
+                raise LoginRequired(self.code, self.gate_message, 503 if self.code == 'update_check_failed' else 426)
             return dict(self.verified_headers)
 
     def download(self):

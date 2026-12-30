@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from core.apiutil import ApiError, extract_task_id
 from core.providers.base import Provider
 
-PATCH_VERSION = '20261023.1'
+PATCH_VERSION = '20261223.1'
 DEFAULT_MODEL = 'sd11-seedance-2.5'
 # 官方文档快照；suggestions 是候选，不当作服务商完整允许集合。
 MODELS = {'grok-imagine-video': {'params': {'model': {},
@@ -16,6 +16,7 @@ MODELS = {'grok-imagine-video': {'params': {'model': {},
                                    'duration': {'minimum': 1, 'maximum': 15},
                                    'aspect_ratio': {'suggestions': ['16:9', '9:16', '1:1']},
                                    'resolution': {'suggestions': ['480p', '720p']},
+                                   'reference_videos': {'maxItems': 1},
                                    'reference_image_urls': {'maxItems': 1}},
                         'notes': [],
                         'paired_frames': False,
@@ -457,6 +458,7 @@ MODELS = {'grok-imagine-video': {'params': {'model': {},
                                                                   '1:1',
                                                                   '3:4',
                                                                   '9:16']},
+                                 'reference_videos': {'maxItems': 10},
                                  'reference_image_urls': {'maxItems': 9}},
                       'notes': [],
                       'paired_frames': False,
@@ -628,6 +630,7 @@ MODELS.update({'gv4-grok-imagine-video-1.5': {'params': {'model': {},
                          'paired_frames': False,
                          'exclusive_frames': False},
  'sd17-seedance-2.0': {'params': {'model': {},
+                                  'reference_videos': {'maxItems': 3},
                                   'prompt': {},
                                   'duration': {'minimum': 5, 'maximum': 15, 'suggestedDefault': 5},
                                   'aspect_ratio': {'suggestions': ['21:9',
@@ -789,6 +792,10 @@ def model_options(model):
     # kl1 只有首尾帧：Studio 的一/两张图片按上传顺序明确映射到首/尾帧。
     frames_only = 'reference_image_urls' not in params and 'first_image_url' in params
     opts = {
+        'reference_media_types': [kind for kind, present in (
+            ('image', frames_only or 'reference_image_urls' in params),
+            ('video', 'reference_videos' in params), ('audio', 'reference_audios' in params)) if present],
+        'reference_frame_slots': (2 if 'last_image_url' in params else 1) if frames_only else None,
         'ratios': params.get('aspect_ratio', {}).get('suggestions', []),
         'resolutions': params.get('resolution', {}).get('suggestions', []),
         'durations': durations,
@@ -830,22 +837,29 @@ class CangyuanVideoProvider(Provider):
             return list(dict.fromkeys(v for op in options.values() for v in op[key]))
         return {'id': self.id, 'name': self.name, 'supports': list(self.supports),
                 'default_base_url': self.default_base_url, 'video': {
-                    'models': list(MODELS), 'catalog_keep_models': list(MODELS),
+                    'reference_media_types': ['image', 'video', 'audio'],
+                    # 仅绑定 ID 时旧客户端无法从 MAGI 和 Gemini 的名称推断视频类型。
+                    'models': [*MODELS, 'MAGI-2', 'MAGI-2-TE', 'sd28-magi-2',
+                               'gemini-omni-1.2-flash', 'gf1-gemini-omni-1.2-flash', 'gf1-gemini-omni-flash'],
+                    'catalog_keep_models': list(MODELS),
                     'default_model': DEFAULT_MODEL, 'default_duration': 15,
                     'ratios': union('ratios'), 'resolutions': union('resolutions'),
                     'durations': sorted(union('durations')), 'max_refs': 30,
                     'max_video_refs': 10, 'max_audio_refs': 10,
                     'ref_mode': 'url', 'ref_max_bytes': 9_500_000,
                     'model_options': options,
-                    'notes': '2026-10-23 新增15个视频型号，保留34个旧型号；按模型展示参数。'
+                    'notes': '参考视频按各型号的提交字段开放。'
                              '参考素材使用 HTTPS 链接，视频 Key 与图片 Key 分开填写。'
                              'kl1-kling-3.0 的第1/2张图分别作为首/尾帧。'}}
 
     def build_video_body(self, task):
         model = task.model or DEFAULT_MODEL
-        if model not in MODELS:
-            raise ApiError(f'沧元视频尚未适配 {model} 的字段，请更新外挂或选择目录内型号', kind='task_fatal')
-        spec = MODELS[model]
+        # 新视频型号使用同一 /v1/videos 的通用字段，任务仍须通过账号模型清单。
+        spec = MODELS.get(model)
+        if spec is None:
+            spec = {'params': {k: {} for k in ('reference_image_urls', 'reference_videos',
+                                               'reference_audios', 'first_image_url', 'last_image_url',
+                                               'resolution', 'seed', 'generate_audio')}}
         params = spec['params']
         extra = task.extra or {}
         if not (task.prompt or '').strip():
@@ -892,9 +906,6 @@ class CangyuanVideoProvider(Provider):
                 continue
             if field not in params:
                 raise ApiError(f'{model} 不支持 {field}；请移除该类参考或换模型', kind='task_fatal')
-            maximum = params[field].get('maxItems')
-            if maximum is not None and len(values) > maximum:
-                raise ApiError(f'{model} 的 {field} 最多 {maximum} 个，当前 {len(values)} 个；没有裁剪或提交', kind='task_fatal')
             body[field] = [_url(v) for v in values]
         for field, value in [('first_image_url', first), ('last_image_url', last)]:
             if value:

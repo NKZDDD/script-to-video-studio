@@ -18,7 +18,7 @@ from urllib.parse import unquote_to_bytes
 from core.apiutil import ApiError, extract_task_id, extract_video_url
 from core.providers.base import Provider, VideoTask
 
-PATCH_VERSION = "20261009.1"
+PATCH_VERSION = "20261223.1"
 CATALOG_DATE = "2026-10-09"
 DEFAULT_MODEL = "sd-2.5-ss-720p"
 
@@ -147,6 +147,7 @@ class WuxianhuabuProvider(Provider):
     aliases = ("videogogo", "无限画布", "wxhb")
     default_base_url = "https://videogogo.top/api"
     supports = ("video",)
+    refresh_bound_capabilities = True
     ref_mode = "data_uri"
 
     def capabilities(self) -> dict:
@@ -156,6 +157,7 @@ class WuxianhuabuProvider(Provider):
             "default_base_url": self.default_base_url,
             "supports": list(self.supports),
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "models": VIDEO_MODELS,
                 "default_model": DEFAULT_MODEL,
                 "catalog_keep_models": VIDEO_MODELS,
@@ -185,6 +187,7 @@ class WuxianhuabuProvider(Provider):
                         "max_refs": v.get("max_images", MAX_IMAGES),
                         "refs_unlimited": v.get("max_images", MAX_IMAGES) is None,
                         "supports_audio_refs": v.get("max_audios", MAX_AUDIOS) is None,
+                        "supports_video_refs": v.get("max_videos", MAX_VIDEOS) != 0,
                         "max_video_refs": v.get("max_videos", MAX_VIDEOS),
                         "max_audio_refs": v.get("max_audios", MAX_AUDIOS)}
                     for m, v in MODELS.items()
@@ -268,22 +271,6 @@ class WuxianhuabuProvider(Provider):
         if lim.get("ratios") and ratio not in lim["ratios"]:
             bad.append(f"{model} 不收 {ratio} 这个画幅，它只有 "
                        f"{' / '.join(lim['ratios'])}")
-        # 网关不限定数量；只拦截模型明确声明的上限，绝不裁掉多余素材。
-        for label, n, key in (("参考图", len(image_src), "max_images"),
-                              ("参考视频", len(video_src), "max_videos"),
-                              ("参考音频", len(audio_src), "max_audios")):
-            cap = lim.get(key)
-            if cap is not None and n > cap:
-                bad.append(f"{label} {n} 条，超了 {cap} 条 —— {model} 声明的")
-        # **三类加起来还有一个总数。** 这一条它声明了而我们一直没判：
-        # 图 30 + 视频 10 + 音频 10 各自都不超，加起来 50 也可能正好撞上。
-        total_cap = lim.get("max_assets")
-        total = len(image_src) + len(video_src) + len(audio_src)
-        if total_cap and total > total_cap:
-            bad.append(f"参考素材一共 {total} 条（图 {len(image_src)} + "
-                       f"视频 {len(video_src)} + 音频 {len(audio_src)}），"
-                       f"超了 {model} 的总数上限 {total_cap} ——"
-                       f"**分类各自都没超，是加起来超的**")
         if lim.get("min_images") and len(image_src) < lim["min_images"]:
             bad.append(f"{model} 要求至少 {lim['min_images']} 张参考图，"
                        f"这一条一张都没有")

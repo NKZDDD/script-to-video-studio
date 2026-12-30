@@ -147,12 +147,10 @@ class GateTests(unittest.TestCase):
 
     def test_limits_follow_the_live_schema_per_model(self):
         p = GateProvider(api_key="k")
-        # 2.0 系 9 图，2.5 系 30 图
-        with self.assertRaises(ApiError):
-            p.build_video_body(VideoTask(
-                prompt="x", refs=[f"https://cdn/{i}.png" for i in range(10)],
-                duration=10, ratio="16:9", resolution="720p",
-                model="seedance-2.0-mini"), "seedance-2.0-mini")
+        refs = [f"https://cdn/{i}.png" for i in range(10)]
+        payload = p.build_video_body(VideoTask("x", refs=refs, ratio="16:9",
+                                               resolution="720p"), "seedance-2.0-mini")
+        self.assertEqual([r["value"] for r in payload["inputs"] if r["name"] == "image_url"], refs)
         p.build_video_body(VideoTask(
             prompt="x", refs=[f"https://cdn/{i}.png" for i in range(10)],
             duration=10, ratio="16:9", resolution="720p",

@@ -271,20 +271,17 @@ class LoudFailureTests(unittest.TestCase):
         # 有图就放行
         p.build_video_body(_vt(model="SD2.0 1080P 933", refs=URLS[:1], duration=15))
 
-    def test_too_many_refs_refused_before_submitting(self):
-        p = JulunProvider()
-        msg = self._fatal(lambda: p.build_video_body(
-            _vt(model="minimax-h3 2k", refs=URLS * 4, duration=10)))
-        self.assertIn("参考图", msg)
+    def test_known_h3_retains_every_image(self):
+        _, payload = JulunProvider().build_video_body(_vt(model="minimax-h3 2k", refs=URLS * 4, duration=10))
+        self.assertIn(URLS * 4, payload.values())
 
-    def test_media_kinds_the_model_cannot_take(self):
+    def test_only_routes_with_an_array_accept_that_media(self):
         p = JulunProvider()
-        self._fatal(lambda: p.build_video_body(_vt(
-            model="sd2-c7", refs=URLS, duration=10,
-            extra={"video_refs": ["https://cdn/v.mp4"]})))
-        self._fatal(lambda: p.build_video_body(_vt(
-            model="SD2.0 Fast", refs=URLS, duration=10,
-            extra={"audio_refs": ["https://cdn/a.wav"]})))
+        self._fatal(lambda: p.build_video_body(_vt(model="sd2-c7", refs=URLS, duration=10,
+                                                   extra={"video_refs": ["https://cdn/v.mp4"]})))
+        _, payload = p.build_video_body(_vt(model="SD2.0 Fast", refs=URLS, duration=10,
+                                            extra={"audio_refs": ["https://cdn/a.wav"]}))
+        self.assertIn("https://cdn/a.wav", str(payload))
 
     def test_bad_ratio_refused(self):
         p = JulunProvider()

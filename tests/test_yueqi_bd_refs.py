@@ -70,16 +70,11 @@ def test_bd_generation_keeps_all_references_and_order(monkeypatch, counts):
 
 
 @pytest.mark.parametrize('counts', [(31, 0, 0), (10, 10, 11)])
-def test_bd_over_30_never_submits_or_silently_truncates(monkeypatch, counts):
-    p = YueqiProvider()
-    p._specs = {BD: copy.deepcopy(RAW_SPEC)}
-    monkeypatch.setattr(p.session, 'request', lambda *a, **kw: pytest.fail('must not submit'))
-    images, videos, audios = [refs(n, ext) for n, ext in zip(counts, ('png', 'mp4', 'mp3'))]
-    task = VideoTask(model=BD, prompt='风吹树叶', duration=5, refs=images,
-                     extra={'video_refs': videos, 'audio_refs': audios})
-    with pytest.raises(ApiError, match='30'):
-        p.generate_video(task, 'unused.mp4')
-    assert len(task.refs) == counts[0] and len(task.extra['audio_refs']) == counts[2]
+def test_bd_over_30_preserves_all_references(monkeypatch, counts):
+    images, videos, audios = [refs(n, ext) for n, ext in zip(counts, ("png", "mp4", "mp3"))]
+    t = VideoTask("test", model=BD, duration=5, refs=images, extra={"video_refs": videos, "audio_refs": audios})
+    b = YueqiProvider().build_video_body(t, RAW_SPEC)
+    assert [b.get(k, []) for k in ("images", "video_urls", "audio_urls")] == [images, videos, audios]
 
 
 def test_bd_exception_does_not_grant_a_model_missing_from_key(monkeypatch):

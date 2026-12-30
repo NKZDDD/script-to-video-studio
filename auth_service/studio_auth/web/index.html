@@ -6,6 +6,8 @@
 <section id="login" class="login card"><h1>登录账号中心</h1><form id="login-form"><label>账号<input name="username" required minlength="3" maxlength="64" autocomplete="username"></label><label>密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label><button class="primary">登录</button></form></section>
 <p id="message" role="status" aria-live="polite" hidden></p>
 <section id="workspace" hidden>
+<link rel="stylesheet" href="/admin/reconciliation.css">
+<script src="/admin/reconciliation.js" defer></script>
 <div class="heading"><div><p class="eyebrow">授权管理</p><h1 id="accounts-title">账号管理</h1><p class="muted">管理使用期限、登录设备和账号状态。</p></div><div class="actions"><button id="billing-prices">模型定价</button><button id="key-library">Key 库</button><button id="create" class="primary">＋ 创建账号</button></div></div>
 <nav id="admin-apps" class="app-tabs" aria-label="管理应用"><button data-app="" aria-pressed="true">全部账号</button><button data-app="studio">Respect Studio</button><button data-app="batch">批量创作</button></nav>
 <section class="card"><form id="search-form" class="toolbar"><input id="query" placeholder="搜索账号" aria-label="搜索账号" maxlength="64"><button>搜索</button><button id="refresh" type="button" class="quiet">刷新列表</button><span id="count" class="muted"></span></form>
@@ -46,7 +48,7 @@
 <link rel="stylesheet" href="/admin/adapters.css?v=1.19.1">
 <script src="/admin/adapters.js?v=1.19.1" defer></script>
 <script src="/admin/releases.js?v=1.16.0" defer></script>
-<script src="/admin/diagnostics.js?v=1.16.1" defer></script>
+<script src="/admin/diagnostics.js?v=1.20.1" defer></script>
 <script src="/admin/client-reports.js?v=1.16.0" defer></script>
 <script src="/admin/provider-monitor.js?v=1.19.1" defer></script>
 </body></html>

@@ -49,6 +49,7 @@ class YishouProvider(Provider):
             "default_base_url": self.default_base_url,
             "supports": list(self.supports),
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
                 "supports_audio_refs": True,
                 # 故意留空：这家的模型和能力由 GET /v1/models 决定，写死会过期。
                 # 前端拿到空列表会去调 list_models()。
@@ -70,6 +71,21 @@ class YishouProvider(Provider):
         }
 
     # ---------------------------------------------------------------- models
+    refresh_bound_capabilities = True
+
+    def catalog_rows(self) -> list:
+        # 保留账号目录中的 max_videos，包括显式的 0。旧客户端只读取 schema 内的这个字段。
+        data = self.session.request("GET", "/v1/models", retries=1, timeout=30)
+        rows = []
+        for row in data.get("data") or []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            schema = dict(row.get("capability_schema") or {})
+            if type(row.get("max_videos")) is int:
+                schema["max_reference_videos"] = row["max_videos"]
+            rows.append(dict(row, id=str(row["id"]), type="video", capability_schema=schema))
+        return rows
+
     def model_specs(self) -> list:
         """带能力字段的模型清单（比基类的 list_models 多返回限制/价格）。"""
         try:

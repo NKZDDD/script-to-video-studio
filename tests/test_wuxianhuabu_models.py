@@ -130,13 +130,8 @@ class WuxianhuabuModelTests(unittest.TestCase):
                          log=lambda *a: None)
         self.assertEqual(p.session.request.call_args.kwargs["json_body"]["seconds"], 15)
 
-    def test_a_model_that_takes_no_video_refs_refuses_one(self):
-        """★ 它明说不收视频参考 —— 发过去多半是静默忽略，
-        片子出得来、少用了那段视频，没有一处会说话。"""
-        msg = self._fail(model="sd-2.5-720p-hg",
-                         extra={"video_refs": ["https://x/a.mp4"]})
-        self.assertIn("参考视频", msg)
-        self.assertIn("声明的", msg)
+    def test_video_array_accepts_previously_zero_count(self):
+        self._run("sd-2.5-720p-hg", n_vid=1)
 
     def test_the_two_undeclared_ones_are_not_checked(self):
         """★ 没声明时长和比例的那几个 —— **这两项一个都不拦**。
@@ -312,40 +307,13 @@ class WuxianhuabuModelTests(unittest.TestCase):
                 mock.patch.object(type(p.session), "save_item", lambda *a, **k: None):
             p.generate_video(t, "o.mp4", log=lambda *a: None)
 
-    def test_the_total_asset_cap_is_checked(self):
-        """★ 三类**加起来**还有一个总数这道检查。
+    def test_total_reference_count_is_decided_upstream(self):
+        with mock.patch.dict(MODELS, {"fixture": {"max_assets": 1}}):
+            self._run("fixture", 31, 11, 11)
 
-        这一批模型没有一个声明它（09-01 那批有三个声明了 50）——
-        所以这里拿一份**假造的声明**验代码路径还在：分类那三道各自放行、
-        只有总数这一道拦得住。**不往真表里塞数**：表里的每个数都得有实拉背书。
-        """
-        fake_models = dict(MODELS)
-        fake_models["测试用·声明了总数的模型"] = {
-            "resolution": "720p", "max_images": 30, "max_videos": 10,
-            "max_audios": 10, "max_assets": 50}
-        with mock.patch.dict("core.providers.wuxianhuabu.MODELS",
-                             fake_models, clear=True):
-            self._run("测试用·声明了总数的模型", 30, 10, 10)      # 正好 50，放行
-            with self.assertRaises(ApiError) as c:
-                self._run("测试用·声明了总数的模型", 30, 10, 11)
-        self.assertIn("一共 51", str(c.exception))
-        self.assertIn("总数上限 50", str(c.exception))
-
-    def test_the_error_says_where_the_number_came_from(self):
-        """★ 报错要分清这个上限是**模型声明的**还是**整家的兜底**。
-
-        前者改不了（只能换模型），后者可能只是我们没拿到它的声明 ——
-        指错了人会去做一件解决不了问题的事。
-        """
-        fake_models = dict(MODELS)
-        fake_models["测试用·声明了张数的模型"] = {"resolution": "720p",
-                                                 "max_images": 30}
-        with mock.patch.dict("core.providers.wuxianhuabu.MODELS",
-                             fake_models, clear=True):
-            with self.assertRaises(ApiError) as c:
-                self._run("测试用·声明了张数的模型", n_img=31)
-            self.assertIn("测试用·声明了张数的模型 声明的", str(c.exception))
-        # 当前官网未声明该型号的张数；统一网关不添加数量上限。
+    def test_known_and_new_models_send_all_images(self):
+        with mock.patch.dict(MODELS, {"fixture": {"max_images": 3}}):
+            self._run("fixture", n_img=31)
         self._run("seedance2.5-720-wd", n_img=31)
 
     def test_the_notes_say_which_parts_are_unchecked(self):

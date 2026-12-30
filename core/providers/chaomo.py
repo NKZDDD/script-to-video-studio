@@ -38,7 +38,7 @@ from core.apiutil import (ApiError, _b64_bytes, extract_image_items,
                        extract_task_id, extract_video_url)
 from core.providers.base import ImageTask, Provider, VideoTask
 
-PATCH_VERSION = "20260930.1"
+PATCH_VERSION = "20261223.1"
 NATIVE_SIZED_MODELS = (
     "gpt-image-2-Native", "gpt-image-2.5-Native",
     "gpt-image-2.5-flare-Native", "gpt-image-2.5-sunburst-Native",
@@ -66,10 +66,13 @@ GEMINI_TH_RESOLUTIONS = {
     "gemini-3.1-flash-image-preview-th": ["512", "1K", "2K", "4K"],
     "gemini-nano-banana-2.1-th": ["512", "1K", "2K", "4K"],
     "nano-banana-2.1-th": ["512", "1K", "2K", "4K"],
+    "gemini-nano-banana-3": ["1K", "2K", "4K"],
 }
+# These models accept size=1K/2K/4K along with a separate ratio on both image endpoints.
+TH_SIZED_MODELS = ("gpt-image-2-th", "gpt-image-2.5-th", "gpt-image-2.5-flare-th", "gpt-image-2.5-sunburst-th")
+SIZED_MODELS = (*TH_SIZED_MODELS, *NATIVE_SIZED_MODELS, "gpt-image-2.6-sunburst")
 IMAGE_MODELS = [
-    "gpt-image-2-th", "gpt-image-2.5-th", "gpt-image-2.5-flare-th", "gpt-image-2.5-sunburst-th",
-    *NATIVE_SIZED_MODELS,
+    *SIZED_MODELS,
     *IMAGE_25,
     # Native 三档：实拉确认还在。`gpt-image2-4K` 是 4K-Native 的 legacy_aliases，
     # 接口自己声明的，所以留着 —— 老项目的 tasks.json 里可能存着这个名字。
@@ -100,9 +103,6 @@ IMAGE_MODEL_OPTIONS = {
     for m in IMAGE_25
 }
 
-# 2026-09-22 /v1/models：TH 使用 size=1K/2K/4K，ratio 仍为画幅。
-TH_SIZED_MODELS = ("gpt-image-2-th", "gpt-image-2.5-th", "gpt-image-2.5-flare-th", "gpt-image-2.5-sunburst-th")
-SIZED_MODELS = TH_SIZED_MODELS + NATIVE_SIZED_MODELS
 PINNED_IMAGE_MODELS = ["gpt-image-1k-th", *TH_SIZED_MODELS, *NATIVE_SIZED_MODELS]
 for _model in SIZED_MODELS:
     IMAGE_MODEL_OPTIONS[_model] = {"resolutions": ["1K", "2K", "4K"], "default_resolution": "1K"}
@@ -317,6 +317,8 @@ class ChaomoProvider(Provider):
                          "参考图张数本地不限制，全部按顺序提交，超出由服务商判定。",
             },
             "video": {
+                "reference_media_types": ['image', 'video', 'audio'],
+                "supports_video_refs": True,
                 "models": VIDEO_MODELS,
                 "default_model": "seedance2",
                 "ratios": RATIOS,
@@ -594,7 +596,9 @@ class ChaomoProvider(Provider):
         sec = max(1, int(task.duration or 8))
         size = _to_size(task.resolution)
 
-        refs = list(task.refs or [])[:MAX_REFS]
+        refs = list(task.refs or [])
+        videos = list(task.extra.get("video_refs") or task.extra.get("videos") or [])
+        audios = list(task.extra.get("audio_refs") or task.extra.get("audios") or [])
         local = [r for r in refs if not str(r).startswith(("http://", "https://"))]
         if local:
             # content 块只放 url，本地图丢了不会报错、只会静默不参考 —— 那更糟
@@ -607,8 +611,12 @@ class ChaomoProvider(Provider):
 
         body: dict = {"model": model, "prompt": task.prompt or "",
                       "seconds": str(sec), "size": size}          # seconds 是字符串
-        if refs:
-            body["content"] = [_block("image", r) for r in refs]
+        if any(not str(url).startswith(("https://", "http://")) for url in videos + audios):
+            raise ApiError("超模视频和音频参考需要公网链接", kind="task_fatal")
+        content = [_block(kind, url) for kind, urls in
+                   (("image", refs), ("video", videos), ("audio", audios)) for url in urls]
+        if content:
+            body["content"] = content
         log(f"超模 {model}: seconds='{sec}' size={size} content块{len(refs)}项")
 
         data = self.session.request("POST", "/v1/videos", json_body=body,

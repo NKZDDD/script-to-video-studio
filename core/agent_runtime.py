@@ -164,10 +164,10 @@ def preview(pj, cfg: dict, caps: list, resolve_cfg, only=None, running=None) -> 
         return result
 
 
-def _preview(pj, cfg, caps, resolve_cfg, only=None, running=None, *, inputs, _settings=None, _routes=True):
+def _preview(pj, cfg, caps, resolve_cfg, only=None, running=None, *, inputs, _settings=None, _routes=True, _route_keys=None):
     data = inputs.load()
     # Each fallback may change model parameters; never mutate the shared material.
-    rows = copy.deepcopy(data["tasks"])
+    rows = data["tasks"]
     with stage('configuration'):
         saved = _settings if _settings is not None else settings(pj, caps, cfg)
         inputs.capture_controls()
@@ -175,20 +175,24 @@ def _preview(pj, cfg, caps, resolve_cfg, only=None, running=None, *, inputs, _se
     if wanted - {t["key"] for t in rows}:
         raise ValueError("所选任务已变化，请刷新")
     running = running or {}
-    selected = [t for t in rows if t["key"] in wanted]
+    # A backup route only changes one resource type. Keep the entire
+    # selection for dependencies, but do not re-run unrelated model checks.
+    selected = [t for t in rows if t["key"] in wanted and
+                (_route_keys is None or t["key"] in _route_keys)]
     bykey = {t['key']: t for t in rows}
     done = {t["key"] for t in selected if inputs.output(t["output"])[0]}
     if _routes:
         count('tasks', len(selected))
     elsewhere = [t["key"] for t in selected if t["key"] not in done and t["key"] in running]
-    todo = [t for t in selected if t["key"] not in done and t["key"] not in running]
+    todo = [copy.deepcopy(t) for t in selected if t["key"] not in done and t["key"] not in running]
     coming = wanted | set(running)
+    coming_outputs = {t["output"] for t in rows if t["key"] in coming}
     blocked, pcs = [], {}
     capmap = {c["id"]: c for c in caps}
     for t in todo:
         try:
             kind = t["kind"]
-            pending = submitted.load(pj.root, t["output"])
+            pending = inputs.submission(t["output"])
             if pending:
                 t['submitted'] = {k: pending.get(k, '') for k in ('task_id', 'provider', 'submitted_at')}
                 row = saved[kind]
@@ -210,7 +214,7 @@ def _preview(pj, cfg, caps, resolve_cfg, only=None, running=None, *, inputs, _se
                 rel = r.get("file_ref") or r.get("url") or ""
                 if rel.startswith(("http://", "https://")) and data["publication"].get("legacy"):
                     continue
-                if not inputs.output(rel)[0] and not any(x["output"] == rel and x["key"] in coming for x in rows):
+                if not inputs.output(rel)[0] and rel not in coming_outputs:
                     raise ValueError(f"缺失或无效参考图：{rel}")
             valid, exists = inputs.output(t["output"])
             if exists and not valid:
@@ -298,14 +302,14 @@ def _preview(pj, cfg, caps, resolve_cfg, only=None, running=None, *, inputs, _se
     routes = {}
     if _routes and not blocked:
         for kind, row in saved.items():
-            keys = [t['key'] for t in todo if t['kind'] == kind and not t.get('resume_only')]
+            keys = {t['key'] for t in todo if t['kind'] == kind and not t.get('resume_only')}
             if not keys:
                 continue
             for index, backup in enumerate(row.get('fallbacks') or [], 1):
                 variants = copy.deepcopy(saved)
                 variants[kind] = dict(backup, concurrency=row['concurrency'])
                 candidate = _preview(pj, cfg, caps, resolve_cfg, only=list(wanted), running=running, inputs=inputs,
-                                    _settings=variants, _routes=False)
+                                    _settings=variants, _routes=False, _route_keys=keys)
                 failures = [b for b in candidate['blocked'] if b['key'] in keys]
                 blocked.extend(dict(b, reason=f'备用 {index}：{b["reason"]}') for b in failures)
                 if not failures:

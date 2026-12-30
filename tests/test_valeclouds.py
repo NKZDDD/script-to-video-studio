@@ -100,12 +100,17 @@ class ValeCloudsTests(unittest.TestCase):
         self.assertEqual(calls[1][2]["json_body"]["referenceImages"],
                          ["https://cdn.example/uploaded.png"])
 
-    def test_video_reference_over_limit_fails_instead_of_dropping(self):
+    def test_quote_and_creation_send_all_references(self):
         p = ValeCloudsProvider(api_key="k")
-        with self.assertRaisesRegex(Exception, "最多 9 个参考图"):
-            p.generate_video(VideoTask(
-                prompt="x", model="seedance2.0-official",
-                refs=[f"https://cdn.example/{i}.png" for i in range(10)]), "out.mp4")
+        refs = [f"https://cdn.example/{i}.png" for i in range(10)]
+        calls = []
+        def request(method, path, **kwargs):
+            calls.append(kwargs["json_body"])
+            return {"id": "quote"} if path.endswith("/quotes") else {"video_url": "https://cdn.example/out.mp4"}
+        p.session.request = request
+        p.session.save_item = lambda *args, **kwargs: None
+        p.generate_video(VideoTask("x", model="seedance2.0-official", refs=refs), "out.mp4")
+        self.assertEqual([payload["referenceImages"] for payload in calls], [refs, refs])
 
     def test_image_without_reference_uses_generations(self):
         p = ValeCloudsProvider(api_key="k")

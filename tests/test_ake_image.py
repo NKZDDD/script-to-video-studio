@@ -9,7 +9,7 @@ from PIL import Image
 
 from core.apiutil import ApiError
 from core.providers import _check, _classes_in
-from core.providers.ake import AkeProvider, IMAGE_MODELS
+from core.providers.ake import AkeProvider, LEGACY_IMAGE_OPTIONS, NATIVE_IMAGE_FORMATS
 from core.providers.base import ImageTask
 
 
@@ -104,7 +104,7 @@ def test_base64_result_is_saved_and_empty_result_is_not_success():
 def test_image_and_video_reference_routing():
     p = AkeProvider()
     assert not _check(AkeProvider)
-    for model in IMAGE_MODELS:
+    for model in LEGACY_IMAGE_OPTIONS:
         assert p.needs_bytes(model)
         assert not p.needs_url(model, "image")
         assert not p.accepts_url(model, "image")
@@ -112,6 +112,35 @@ def test_image_and_video_reference_routing():
     assert p.accepts_url("wan3.0-video", "video")
     assert not p.needs_bytes("wan3.0-video")
     assert p.capabilities()["image"]["refs_unlimited"]
+
+
+@pytest.mark.parametrize("model", NATIVE_IMAGE_FORMATS)
+def test_native_image_ids_create_poll_and_save(model):
+    from core.model_catalog import model_kind
+    p = provider()
+    ratios, tiers = NATIVE_IMAGE_FORMATS[model]
+    refs = ["https://cdn.test/b.png", "https://cdn.test/a.png"]
+    p.session.request.side_effect = [{"id": "job1", "image_urls": refs},
+                                     {"status": "completed", "metadata": {"url": "https://cdn.test/final"}}]
+    assert model_kind({"id": model}, p.capabilities()) == ["image"]
+    assert p.needs_url(model, "image") and p.accepts_url(model, "image") and not p.needs_bytes(model)
+    p.generate_image(ImageTask("test", refs=refs, size=ratios[-1], model=model,
+                               extra={"resolution": tiers[0]}), "out.png")
+    create, poll = p.session.request.call_args_list
+    assert create.args == ("POST", "/v1/images")
+    assert create.kwargs["json_body"] == {"model": model, "prompt": "test", "ratio": ratios[-1],
+                                          "resolution": tiers[0], "image_urls": refs}
+    assert poll.args == ("GET", "/v1/images/job1")
+    p.session.save_item.assert_called_once_with("https://cdn.test/final", "out.png")
+
+
+def test_native_image_resume_only_queries_and_uses_content_on_completion():
+    p = provider()
+    p.session.request.return_value = {"status": "completed", "image_urls": ["https://cdn.test/input.png"]}
+    record = {"task_id": "job2", "model": "GPT-image-2", "resume": {"path": "/v1/images/{id}", "picker": "native_result"}}
+    assert p.resume(record, "out.png")["resumed"]
+    assert p.session.request.call_args.args == ("GET", "/v1/images/job2")
+    p.session.save_item.assert_called_once_with("https://snumom.com/v1/images/job2/content", "out.png")
 
 
 def test_external_plugin_is_complete_and_matches_builtin():

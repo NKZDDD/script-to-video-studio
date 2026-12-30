@@ -68,7 +68,7 @@ def validate(task, capability):
             raise ValueError('这个模型需要参考视频，请在任务详情添加 HTTPS 视频链接或更换模型')
         return
     if not capability.get('reference_video_urls_supported'):
-        raise ValueError('当前服务商尚未接入参考视频链接，请选沧元视频或移除参考视频')
+        raise ValueError('当前模型的提交接口未接入参考视频链接，请更换模型或移除参考视频')
     maximum = capability.get('max_video_refs')
     if maximum is not None and len(rows) > maximum:
         raise ValueError(f'当前模型最多 {maximum} 个参考视频，本任务有 {len(rows)} 个；请移除多余引用或更换模型')

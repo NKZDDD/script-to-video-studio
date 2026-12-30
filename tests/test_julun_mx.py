@@ -66,9 +66,16 @@ def test_non_numeric_duration_rejected(mod, seconds):
     {'extra':{'audio_refs':['https://cdn.example/a.wav']*11}},
     {'extra':{'audio_refs':['local.wav']}},
 ])
-def test_over_limit_or_local_media_are_rejected_before_post(mod, extra):
-    with pytest.raises(ApiError):
-        mod.JulunProvider().build_video_body(task(**extra))
+def test_mx_forwards_complete_arrays_and_rejects_local_media(mod, extra):
+    t = task(**extra)
+    if "local.wav" in t.extra.get("audio_refs", []):
+        with pytest.raises(ApiError, match="公网"):
+            mod.JulunProvider().build_video_body(t)
+    else:
+        _, payload = mod.JulunProvider().build_video_body(t)
+        for k, refs in (("image_refs", t.refs), ("audio_refs", t.extra.get("audio_refs")), ("video_refs", t.extra.get("video_refs"))):
+            if refs:
+                assert payload[k] == refs
 
 
 @pytest.mark.parametrize('status',['done','succeeded'])

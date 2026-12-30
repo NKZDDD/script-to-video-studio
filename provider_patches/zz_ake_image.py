@@ -1,41 +1,55 @@
 # -*- coding: utf-8 -*-
 """阿珂 snumom.com 图片与统一视频 API。
 
-文档版本：用户提供的《snumom 视频 API》（2026-08-30）。
-图片：2026-09-30 官网 gpt-image-2 / grok-imagine-image-2.0 文档。
-
-  · 文生图 POST /v1/images/generations（JSON）
-  · 图生图 POST /v1/images/edits（multipart image 文件）
-
-  · 创建 POST /v1/videos
-  · 查询 GET  /v1/videos/{task_id}
-  · 下载 GET  /v1/videos/{task_id}/content
-
-统一协议的重要约束：seconds 是字符串；图片/视频/音频都是带 url 的对象数组；
-aspect_ratio 与 size 分开。万相 3.0 的提示词增强默认开启，参考图顺序对应“图1、图2”。
+当前目录 https://snumom.com/api/pricing，统一接口见 /docs/wan-3.0.html。
+新型号通过 /v1/images 或 /v1/videos 创建和查询；保留已接入旧型号的请求格式。
 """
 
 from __future__ import annotations
 
 import base64
+from copy import copy
 import io
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import quote
 
 import requests
 
-from core.apiutil import ApiError, extract_image_items, extract_task_id, extract_video_url
+from core import submitted
+from core.apiutil import DONE_STATES, extract_status, ApiError, extract_image_items, extract_task_id, extract_video_url
 from core.providers.base import ImageTask, Provider, VideoTask
 
-PATCH_VERSION = "20261130.1"
+PATCH_VERSION = "20261223.1"
 # https://snumom.com/docs/gpt-image-2.html
 # https://snumom.com/docs/grok-imagine-image-2.0.html
-IMAGE_MODELS = ["gpt-image-2", "grok-imagine-image-2.0"]
-IMAGE_OPTIONS = {
+LEGACY_IMAGE_OPTIONS = {
     "gpt-image-2": {"sizes": ["2048x2048", "3840x2160"],
                     "resolutions": ["2K", "4K"]},
     "grok-imagine-image-2.0": {"sizes": ["1024x1024"], "resolutions": ["1K"]},
 }
+
+
+# Public image IDs are case-sensitive. GPT-image-2 and gpt-image-2 use different APIs.
+IMAGE_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4"]
+WIDE_RATIOS = IMAGE_RATIOS + ["21:9"]
+NATIVE_IMAGE_FORMATS = {
+    "GPT-image-2": (IMAGE_RATIOS, ["1080p"]),
+    "Image-nano-banana-pro": (IMAGE_RATIOS, ["1080p"]),
+    "Image-nano-banana-2": (IMAGE_RATIOS, ["1080p"]),
+    "seedream-5-0-pro": (WIDE_RATIOS, ["1080p"]),
+    "seedream_5.5": (WIDE_RATIOS, ["1080p", "2K"]),
+    "midjourney-mj-v8.2": (WIDE_RATIOS, ["1080p"]),
+    "GPT Image 2.6 Sunburst": (WIDE_RATIOS, ["2K"]),
+    "gpt-image-2.6-flare-xhigh": (WIDE_RATIOS, ["2K"]),
+    "gpt-image-2.5-flare": (IMAGE_RATIOS, ["2K"]),
+    "gpt-image-2.5-sunburst": (IMAGE_RATIOS[1:], ["2K"]),
+}
+IMAGE_OPTIONS = {**LEGACY_IMAGE_OPTIONS, **{
+    model: {"sizes": ratios, "default_size": ratios[0], "resolutions": tiers, "ref_mode": "url"}
+    for model, (ratios, tiers) in NATIVE_IMAGE_FORMATS.items()
+}}
+IMAGE_MODELS = list(IMAGE_OPTIONS)
 
 
 def _image_size(task: ImageTask, model: str) -> str:
@@ -61,13 +75,70 @@ def _image_size(task: ImageTask, model: str) -> str:
         size = selected
     return size
 
-VIDEO_MODELS = [
+LEGACY_VIDEO_MODELS = [
     "wan3.0-video", "wan3.0-video-prime", "wan3.0-image", "wan3.0-image-prime",
     "wan-3.0-video", "wan-3.0-video-prime",
     "grok-imagine-video-1.5", "grok-imagine-video-1.5-preview", "wan-3.0",
 ]
 RATIOS = ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "adaptive"]
 RESOLUTIONS = ["", "480P", "720P", "1080P"]
+
+
+# Each entry has its published duration range,
+# resolution choices and audio count. None means the listing gives no number.
+GEMINI_OMNI_FLASH = "gemini-omni-1.2-flash"
+VIDEO_FORMATS = {
+    GEMINI_OMNI_FLASH: ((3, 15), ["720P"], 0),
+    "happywan-1": ((2, 45), ["480P", "720P", "1080P"], 10),
+    "happywan-2": ((4, 45), ["480P", "720P", "1080P"], 10),
+    "happywan-prime": ((4, 20), ["480P", "720P"], 5),
+    "wan3.0-T": ((5, 30), ["720P", "1080P"], 5),
+    "Seedance2.0-480P": (None, ["480P"], None),
+    "Seedance2.0-720P": (None, ["720P"], None),
+    "seedance2.0-mini-1": ((4, 15), ["720P"], 0),
+    "seedance2.0-fast-1": ((4, 15), ["720P"], 3),
+    "seedance2.0-fast-2": ((4, 15), ["480P", "720P"], 3),
+    "seedance2.0-2": ((4, 15), ["720P"], 3),
+    "seedance2.5-1": ((4, 30), ["480P", "720P"], 10),
+    "seedance2.5-3": ((4, 30), ["480P", "720P", "1080P", "4K"], 10),
+    "seedance2.5-4": ((5, 30), ["480P", "720P", "1080P"], 10),
+    "seedance-2.5-deal": ((4, 30), ["720P"], None),
+    "seedance2.5-flash": ((4, 30), ["720P", "1080P"], 5),
+    "seedance2.5-flash-s": ((4, 30), ["480P", "720P"], 5),
+    "vidu-q4": ((2, 16), ["480P", "720P", "1080P"], 3),
+    "vidu-q4-1": ((4, 10), ["720P", "1080P"], 3),
+    "minimax-h3": (None, ["768P", "1080P"], 3),
+    "奥特曼h3-768p（特惠版）": ((5, 15), ["768P"], 3),
+    "奥特曼h3-480p（特惠版）": ((5, 15), ["480P"], 3),
+    "doubao-seedance-2-0-260128": (None, None, None),
+    "doubao-seedance-2-0-fast-260128": (None, ["480P", "720P"], None),
+    "doubao-seedance-2-0-mini-260615": (None, ["480P", "720P"], None),
+    "doubao-seedance-2-5-260628": (None, None, None),
+    "wan3.0-video-nsfw": (None, ["480P", "720P", "1080P"], 5),
+    "dreamina_seed_audio_v1_5": ((4, 360), ["480P", "720P", "1080P", "2K", "4K"], 6),
+    "muse-video": ((10, 10), ["720P"], None),
+    "grok-imagine-video-1.5（按次）": ((3, 15), None, None),
+    "taco-2.0": (None, None, None),
+    "taco-2.0-per-second": (None, None, None),
+    "kling-4.0-flash": ((4, 10), ["720P"], 0),
+}
+VIDEO_MODELS = list(dict.fromkeys(LEGACY_VIDEO_MODELS + list(VIDEO_FORMATS)))
+
+# 批量版在没有数量上限时读取 supports_video_refs。按渠道的完整 ID 匹配，
+# 同一家族也可能只收图或仅支持文生视频（如 happywan-T1）。
+VIDEO_REFERENCE_MODELS = {
+    "happywan-1", "happywan-2", "happywan-prime",
+    "wan3.0-video", "wan3.0-video-prime", "wan3.0-video-nsfw",
+    "wan-3.0-video", "wan-3.0-video-prime", "wan-3.0", "wan3.0-T",
+    "taco-2.0", "taco-2.0-per-second", "dreamina_seed_audio_v1_5",
+    "Seedance2.0-480P", "Seedance2.0-720P", "seedance2.0-fast-1", "seedance2.0-fast-T",
+    "seedance2.5-1", "seedance2.5-3", "seedance2.5-4", "seedance2.5-flash", "seedance2.5-flash-s",
+    "seedance-2.0-fast-gz", "seedance-2.5-gz", "seedance-2.5-flash-gz",
+    "seedance-2.6", "seedance-2.6-flash", "seedance-2.6-T2",
+    "doubao-seedance-2-0-260128", "doubao-seedance-2-0-fast-260128",
+    "doubao-seedance-2-0-mini-260615", "doubao-seedance-2-5-260628",
+    "seedance2.5-2",
+}
 
 
 def _remote(ref: str) -> bool:
@@ -84,19 +155,37 @@ def _duration(model: str, want: int) -> int:
     return max(1, int(want or 5))
 
 
-def _limits(model: str) -> tuple[int | None, int, int]:
-    """返回图片/视频/音频上限。None 不做本地张数限制，0 表示不支持。"""
-    if "h3" in model.lower():
-        return (None, 3, 3) if model.lower().startswith("minimax_h3-") else (None, 0, 0)
-    if model.startswith(("wan3.0-video", "wan-3.0-video")):
-        return 10, 5, 5
-    if model.startswith("wan3.0-image"):
-        return 10, 0, 5
+def _audio_limit(model: str) -> Optional[int]:
+    if model in VIDEO_FORMATS:
+        return VIDEO_FORMATS[model][2]
+    if model.lower().startswith(("minimax_h3", "h3")):
+        return 3 if model.lower().startswith("minimax_h3-") else 0
+    if model.startswith(("wan3.0-video", "wan-3.0-video", "wan3.0-image")):
+        return 5
     if model == "wan-3.0":
-        return 9, 3, 3
-    if model.startswith("grok-imagine-video-1.5"):
-        return 7, 0, 0
-    return 4, 0, 0
+        return 3
+    return 0 if model in LEGACY_VIDEO_MODELS else None
+
+
+def _video_options(model):
+    duration, tiers, _ = VIDEO_FORMATS.get(model, (None, None, None))
+    opts = {}
+    limit = _audio_limit(model)
+    if limit is not None:
+        opts["max_audio_refs"] = limit
+    else:
+        opts["supports_audio_refs"] = True
+    if duration:
+        opts["durations"] = list(range(duration[0], duration[1] + 1))
+    if tiers:
+        opts["resolutions"] = ["", *tiers]
+    if model == GEMINI_OMNI_FLASH:
+        # Only image references are advertised. Keep the count check upstream.
+        opts.update(ratios=["16:9", "9:16"], default_resolution="720P",
+                    reference_media_types=["image"], max_video_refs=0,
+                    reference_video_urls_supported=False, supports_video_refs=False,
+                    supports_audio_refs=False)
+    return opts
 
 
 class AkeProvider(Provider):
@@ -109,13 +198,39 @@ class AkeProvider(Provider):
     ref_mode = "url"
 
     def needs_url(self, model: str = "", media: str = "image") -> bool:
-        return media == "video"
+        return media == "video" or bool(model and model not in LEGACY_IMAGE_OPTIONS)
 
     def needs_bytes(self, model: str = "") -> bool:
-        return model in IMAGE_MODELS
+        return model in LEGACY_IMAGE_OPTIONS
 
     def accepts_url(self, model: str = "", media: str = "image") -> bool:
-        return media == "video"
+        return self.needs_url(model, media)
+
+    def catalog_rows(self) -> list:
+        """Translate AK's endpoint metadata before the clients discard unrecognized fields."""
+        with requests.Session() as http:
+            http.trust_env = False
+            response = http.get(self.session.base_url + "/v1/models", headers=self.session._headers(),
+                                proxies=self.session._proxies(), timeout=(8, 20), allow_redirects=False)
+            if response.status_code != 200:
+                raise ApiError("阿珂模型清单读取失败", status=response.status_code)
+            payload = response.json()
+        rows = payload.get("data") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list):
+            raise ApiError("阿珂模型接口未返回模型数组")
+        result = []
+        for row in rows:
+            if not isinstance(row, dict) or not str(row.get("id") or "").strip():
+                continue
+            endpoints = row.get("supported_endpoint_types")
+            # Mixed endpoints do not identify the output. Keep explicit types and legacy IDs.
+            if isinstance(endpoints, list) and not any(row.get(k) for k in
+                    ("type", "model_type", "category", "output_modalities")):
+                video, image = "openai-video" in endpoints, "image-generation" in endpoints
+                if video != image:
+                    row = dict(row, model_type="video" if video else "image")
+            result.append(row)
+        return result
 
     def capabilities(self) -> dict:
         return {
@@ -133,38 +248,28 @@ class AkeProvider(Provider):
                 # 文档没有公布张数上限。逐张发送，不臆造上限或截掉参考图。
                 "refs_unlimited": True,
                 "model_options": IMAGE_OPTIONS,
-                "notes": "gpt-image-2：2K 方图 2048x2048 / 原生 4K 横图 3840x2160；"
-                         "Grok Imagine 2.0：仅 1024x1024。图生图用 multipart 的 image 文件字段。"
+                "notes": "新目录的图生图走 /v1/images，按原顺序提交参考图公网链接。旧版 gpt-image-2：2K 方图 2048x2048 / 原生 4K 横图 3840x2160；"
+                         "旧版 Grok Imagine 2.0：仅 1024x1024。这两个旧型号的图生图用 multipart 的 image 文件字段。"
                          "参考图张数上限文档未声明，本地不截断，最终以服务商响应为准。",
             },
             "video": {
+                "reference_media_types": ["image", "video", "audio"],
                 "models": VIDEO_MODELS,
                 "default_model": "wan3.0-video",
                 "ratios": RATIOS,
                 "durations": list(range(1, 61)),
                 "default_duration": 15,
                 "resolutions": RESOLUTIONS,
-                "max_refs": 10,
-                # H3 无本地图片张数上限；拉取清单时也不能恢复旧的 4/9 图限制。
-                "unlimited_ref_model_pattern": "(?i)h3",
+                "refs_unlimited": True,
+                "video_refs_unlimited": True,
+                "supports_audio_refs": True,
+                "reference_video_urls_supported": True,
                 "ref_mode": "url",
                 "model_options": {
-                    "wan3.0-video": {"max_audio_refs": _limits("wan3.0-video")[2], "durations": list(range(1, 61)), "max_refs": 10},
-                    "wan3.0-video-prime": {"max_audio_refs": _limits("wan3.0-video-prime")[2], "durations": list(range(1, 61)), "max_refs": 10},
-                    "wan-3.0-video": {"max_audio_refs": _limits("wan-3.0-video")[2], "durations": list(range(1, 61)), "max_refs": 10},
-                    "wan-3.0-video-prime": {"max_audio_refs": _limits("wan-3.0-video-prime")[2], "durations": list(range(1, 61)), "max_refs": 10},
-                    "wan3.0-image": {"max_audio_refs": _limits("wan3.0-image")[2], "durations": list(range(1, 61)), "max_refs": 10},
-                    "wan3.0-image-prime": {"max_audio_refs": _limits("wan3.0-image-prime")[2], "durations": list(range(1, 61)), "max_refs": 10},
-                    "grok-imagine-video-1.5": {"max_audio_refs": _limits("grok-imagine-video-1.5")[2],
-                        "durations": list(range(1, 61)), "max_refs": 7},
-                    "grok-imagine-video-1.5-preview": {"max_audio_refs": _limits("grok-imagine-video-1.5-preview")[2],
-                        "durations": list(range(1, 61)), "max_refs": 7},
-                    "wan-3.0": {"max_audio_refs": _limits("wan-3.0")[2], "durations": list(range(1, 61)), "max_refs": 9},
+                    model: {**_video_options(model), "supports_video_refs": model in VIDEO_REFERENCE_MODELS}
+                    for model in sorted(set(VIDEO_MODELS) | VIDEO_REFERENCE_MODELS)
                 },
-                "notes": "seconds 必须按字符串发送；reference_images 是 {url,role?} 对象数组。"
-                         "wan3.0-video* / wan-3.0-video* 支持 10 图/5 视频/5 音频，"
-                         "wan3.0-image* 不支持参考视频；"
-                         "Grok 最多 7 图且不支持视频/音频。万相 3.0 未指定 size 时默认 1080P。",
+                "notes": "参考图和参考视频按提交顺序传给阿珂，由服务商校验数量。",
             },
             "notes": "模型清单最终以控制台和 GET /v1/models 为准。万相创建时预扣，"
                      "必须显式传 seconds，不能用 -1 智能时长。",
@@ -205,15 +310,51 @@ class AkeProvider(Provider):
                        cancel: Optional[Callable] = None,
                        poll_interval: int = 5, poll_timeout: int = 900) -> dict:
         model = task.model or "gpt-image-2"
-        if model not in IMAGE_MODELS:
-            raise ApiError(f"阿珂图片模型 {model} 尚未接入；请选择 {'、'.join(IMAGE_MODELS)}",
-                           kind="task_fatal")
         if not (task.prompt or "").strip():
             raise ApiError("阿珂图片提示词为空", kind="task_fatal")
         if task.n != 1:
             raise ApiError("Studio 一个图片任务对应一个输出文件，请每次生成 1 张", kind="task_fatal")
         if cancel and cancel():
             raise ApiError("已取消", kind="task_fatal")
+        if model not in LEGACY_IMAGE_OPTIONS:
+            if any(not _remote(ref) for ref in task.refs):
+                raise ApiError("阿珂图生图需要公网参考图链接，请检查对象存储配置", kind="task_fatal")
+            body = {"model": model, "prompt": task.prompt}
+            if task.size:
+                choices = IMAGE_OPTIONS.get(model, {}).get("sizes", [])
+                ratio = task.size
+                if ratio not in choices:
+                    # 批量和转发宿主只带适配器运行库，不能在加载整包时依赖 Studio 尺寸工具。
+                    try:
+                        from core import sizes
+                    except ImportError:
+                        import re
+                        from math import gcd
+                        shape = re.fullmatch(r"([1-9]\d*)[:xX×]([1-9]\d*)", task.size)
+                        if not shape:
+                            raise ApiError(f"阿珂 {model} 请从模型尺寸列表选择比例", kind="task_fatal")
+                        w, h = map(int, shape.groups())
+                        divisor = gcd(w, h)
+                        ratio = f"{w // divisor}:{h // divisor}"
+                        if choices and ratio not in choices:
+                            raise ApiError(f"阿珂 {model} 请选择可用比例：{'、'.join(choices)}", kind="task_fatal")
+                    else:
+                        ratio = sizes.as_ratio(task.size)
+                        if choices and ratio not in choices:
+                            ratio, _ = sizes.resolve(task.size, choices)
+                if not ratio:
+                    raise ApiError(f"阿珂 {model} 无法识别尺寸 {task.size}", kind="task_fatal")
+                body["ratio"] = ratio
+            if task.extra.get("resolution"):
+                tier = str(task.extra["resolution"])
+                body["resolution"] = tier.lower() if tier.lower().endswith("p") else tier.upper()
+            if task.refs:
+                body["image_urls"] = list(task.refs)
+            data = self.session.request("POST", "/v1/images", json_body=body, retries=1, timeout=300)
+            task_id = extract_task_id(data)
+            if not task_id:
+                raise ApiError("阿珂创建图片任务未返回任务 ID，请检查服务商任务记录。", kind="task_fatal")
+            return self._collect_result("images", task_id, model, dest, poll_interval, poll_timeout, log, cancel)
         size = _image_size(task, model)
         body = {"model": model, "prompt": task.prompt, "size": size, "n": 1}
         files = [("image", self._image_file(ref, i)) for i, ref in enumerate(task.refs, 1)]
@@ -237,6 +378,40 @@ class AkeProvider(Provider):
         return {"task_id": extract_task_id(data), "source": str(items[0])[:200],
                 "provider": self.id, "model": model}
 
+    def _collect_result(self, media, task_id, model, dest, interval, timeout, log, cancel, ready_url=""):
+        path = "/v1/" + media + "/{id}"
+        content_url = self.session.base_url + path.format(id=quote(str(task_id), safe="")) + "/content"
+
+        def native_result(data):
+            if extract_status(data) not in DONE_STATES:
+                return ""
+            result = data.get("data") if isinstance(data.get("data"), dict) else data
+            url = result.get("url") or (result.get("metadata") or {}).get("url")
+            return url if _remote(url) else content_url
+
+        if ready_url:
+            submitted.remember(task_id, path=path, picker="native_result")
+            url = ready_url
+        else:
+            url = self.session.poll(path, task_id, picker=native_result, interval=interval,
+                                    timeout=timeout, log=log, cancel=cancel)
+        # Only the gateway content endpoint needs the account credential.
+        download = self.session if url == content_url else copy(self.session)
+        if download is not self.session:
+            download.api_key = ""
+        download.save_item(url, dest)
+        return {"task_id": task_id, "source": url, "provider": self.id, "model": model}
+
+    def resume(self, record, dest, *, log=print, cancel=None, poll_interval=10, poll_timeout=2400):
+        info = record.get("resume") or {}
+        media = {"/v1/images/{id}": "images", "/v1/videos/{id}": "videos"}.get(info.get("path"))
+        if media and info.get("picker") == "native_result":
+            result = self._collect_result(media, record["task_id"], record.get("model", ""), dest,
+                                          poll_interval, poll_timeout, log, cancel)
+            return dict(result, resumed=True)
+        return super().resume(record, dest, log=log, cancel=cancel,
+                              poll_interval=poll_interval, poll_timeout=poll_timeout)
+
     def generate_video(self, task: VideoTask, dest: str, *, log: Callable = print,
                        cancel: Optional[Callable] = None,
                        poll_interval: int = 5, poll_timeout: int = 2400) -> dict:
@@ -245,7 +420,6 @@ class AkeProvider(Provider):
         if sec != int(task.duration or 5):
             log(f"阿珂 {model} 时长范围有限，已把 {task.duration} 秒收敛为 {sec} 秒")
 
-        img_max, video_max, audio_max = _limits(model)
         refs = list(task.refs or [])
         bad = [r for r in refs if not _remote(r)]
         if bad:
@@ -253,55 +427,66 @@ class AkeProvider(Provider):
                 f"阿珂 reference_images 只收公网 URL；本任务有 {len(bad)} 张不是公网链接。"
                 "请在设置里配置参考图对象存储，不能少图后继续生成。",
                 status=0, kind="task_fatal")
-        if img_max is not None and len(refs) > img_max:
-            raise ApiError(f"阿珂 {model} 最多 {img_max} 张参考图，本任务有 {len(refs)} 张；"
-                           "不能静默裁图，否则人物/场景绑定会丢失。",
-                           status=0, kind="task_fatal")
 
         videos = list(task.extra.get("video_refs") or task.extra.get("videos") or [])
         audios = list(task.extra.get("audio_refs") or task.extra.get("audios") or [])
-        if videos and not video_max:
-            raise ApiError(f"阿珂 {model} 不支持参考视频", status=0, kind="task_fatal")
-        if audios and not audio_max:
-            raise ApiError(f"阿珂 {model} 不支持参考音频", status=0, kind="task_fatal")
-        if len(videos) > video_max or len(audios) > audio_max:
-            raise ApiError(f"阿珂 {model} 素材超限：视频 {len(videos)}/{video_max}，"
-                           f"音频 {len(audios)}/{audio_max}", status=0, kind="task_fatal")
         if any(not _remote(r) for r in videos + audios):
             raise ApiError("阿珂参考视频/音频也必须是公网 URL", status=0, kind="task_fatal")
 
         body: dict = {"model": model, "prompt": task.prompt or "", "seconds": str(sec)}
-        if task.resolution:
+        legacy = (model in LEGACY_VIDEO_MODELS or model.startswith(("wan3.0-video", "wan-3.0-video"))
+                  or model.lower().startswith(("minimax_h3", "h3")))
+        if task.resolution and not legacy:
+            tier = str(task.resolution)
+            body["resolution"] = tier.lower() if tier.lower().endswith("p") else tier.upper()
+        elif task.resolution:
             body["size"] = task.resolution.upper()
         if task.ratio:
-            body["aspect_ratio"] = task.ratio
-        if refs:
+            body["aspect_ratio" if legacy or model == "taco-2.0" else "ratio"] = task.ratio
+        if not legacy:
+            for field, urls in (("image_urls", refs), ("video_urls", videos), ("audio_urls", audios)):
+                if urls:
+                    body[field] = urls
+            if model == "taco-2.0":
+                for field in ("image_references", "video_references"):
+                    if task.extra.get(field):
+                        body[field] = task.extra[field]
+        elif refs:
             roles = list(task.extra.get("image_roles") or [])
             body["reference_images"] = [
                 dict({"url": ref}, **({"role": roles[i]} if i < len(roles) and roles[i] else {}))
                 for i, ref in enumerate(refs)
             ]
-        if videos:
+        if videos and legacy:
             durations = list(task.extra.get("video_durations") or [])
             body["reference_videos"] = [
                 dict({"url": ref}, **({"duration": durations[i]}
                                       if i < len(durations) and durations[i] else {}))
                 for i, ref in enumerate(videos)
             ]
-        if audios:
+        if audios and legacy:
             body["reference_audios"] = [{"url": ref} for ref in audios]
         if model in ("wan3.0-video", "wan-3.0-video"):
             body["prompt_extend"] = False
         elif model.startswith(("wan3.0-", "wan-3.0-video")) and "prompt_extend" in task.extra:
             body["prompt_extend"] = bool(task.extra["prompt_extend"])
 
-        log(f"阿珂 {model}: seconds='{sec}' size={body.get('size', '默认')} "
-            f"aspect_ratio={body.get('aspect_ratio', '默认')} "
+        log(f"阿珂 {model}: seconds='{sec}' size={task.resolution or '默认'} "
+            f"aspect_ratio={task.ratio or '默认'} "
             f"图{len(refs)}/视频{len(videos)}/音频{len(audios)}")
         data = self.session.request("POST", "/v1/videos", json_body=body,
                                     # 创建接口没有幂等键，网络层不能自动重发，否则可能重复扣费。
                                     retries=1, timeout=300)
         task_id = extract_task_id(data)
+        if not legacy:
+            status = extract_status(data)
+            ready = data.get("url") or (data.get("metadata") or {}).get("url")
+            if not _remote(ready) or (status and status not in DONE_STATES):
+                ready = ""
+            if not task_id and not ready:
+                raise ApiError("阿珂创建视频任务未返回任务 ID，请检查服务商任务记录。", kind="task_fatal")
+            return self._collect_result("videos", task_id, model, dest, poll_interval,
+                                        poll_timeout, log, cancel, ready)
         url = extract_video_url(data)
         if not url:
             if not task_id:

@@ -38,8 +38,8 @@ async function api(path, body, options={}) {
 const get = (path,args={}) => api(path+'?'+new URLSearchParams(args));
 const post = (path,data={}) => api(path,{root:S.root,...data});
 function notice(text,error=false) {const e=$('#message'); e.hidden=false; e.className='rv-notice '+(error?'is-error':'');e.textContent=text;clearTimeout(notice.timer);notice.timer=setTimeout(()=>e.hidden=true,error?15000:6000);}
-function dialog(title,body) {cancelAssemble();$('#dialog').classList.remove('rv-job-dialog','rv-image-dialog');$('#dialog-close').textContent='关闭';$('#dialog-close').setAttribute('aria-label','关闭对话框');$('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;$('#dialog-body').scrollTop=0;$('#dialog-body').scrollLeft=0;S.job='';S.jobRequest++;S.editor=null;S.del=null;if(!$('#dialog').open)$('#dialog').showModal();}
-function closeDialog() {cancelAssemble();$('#dialog').close();S.job='';S.jobRequest++;S.editor=null;S.del=null;}
+function dialog(title,body) {cancelAssemble();clearPromptView();$('#dialog').classList.remove('rv-job-dialog','rv-image-dialog');$('#dialog-close').textContent='关闭';$('#dialog-close').setAttribute('aria-label','关闭对话框');$('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;$('#dialog-body').scrollTop=0;$('#dialog-body').scrollLeft=0;S.job='';S.jobRequest++;S.editor=null;S.del=null;if(!$('#dialog').open)$('#dialog').showModal();}
+function closeDialog() {cancelAssemble();clearPromptView();$('#dialog').close();S.job='';S.jobRequest++;S.editor=null;S.del=null;}
 const STATE_NAMES={pending:'待开始',queued:'排队中',running:'生成中',ok:'完成',skipped:'已有，跳过',failed:'失败',cancelled:'已取消',aborted:'已中止',interrupted:'中断'};
 const reviewPending=new Set();
 const rerollPending=new Set();
@@ -315,7 +315,7 @@ function audioCards(t) {
 }
 function videoInputCards(t) {
  const refs=t.reference_videos||[];
- return `<h4>参考视频链接（提交顺序）</h4>${refs.map((r,i)=>`<div class="rv-audio-ref"><span>${i+1}. ${esc(r.name||'参考视频')}</span><a href="${esc(/^https:\/\//i.test(r.url)?r.url:'#')}" target="_blank" rel="noopener noreferrer">查看视频</a>${btn('移除','video-reference-remove',`data-key="${esc(t.key)}" data-ref="${esc(r.url)}"`)}</div>`).join('')||'<p class="rv-caption">未添加参考视频</p>'}<div class="rv-file-field"><input id="video-reference-url" type="url" placeholder="https://…/reference.mp4" aria-label="参考视频 HTTPS 链接">${btn('添加视频链接','video-reference-add',`data-key="${esc(t.key)}"`)}<small>填写可公开访问的视频文件链接；沧元支持此功能的型号可用。只影响下一次新生成，已提交任务仍取回原 ID。</small></div>`;
+ return `<h4>参考视频链接（提交顺序）</h4>${refs.map((r,i)=>`<div class="rv-audio-ref"><span>${i+1}. ${esc(r.name||'参考视频')}</span><a href="${esc(/^https:\/\//i.test(r.url)?r.url:'#')}" target="_blank" rel="noopener noreferrer">查看视频</a>${btn('移除','video-reference-remove',`data-key="${esc(t.key)}" data-ref="${esc(r.url)}"`)}</div>`).join('')||'<p class="rv-caption">未添加参考视频</p>'}<div class="rv-file-field"><input id="video-reference-url" type="url" placeholder="https://…/reference.mp4" aria-label="参考视频 HTTPS 链接">${btn('添加视频链接','video-reference-add',`data-key="${esc(t.key)}"`)}<small>填写可公开访问的 HTTPS 视频文件链接。只影响下一次新生成，已提交任务仍取回原 ID。</small></div>`;
 }
 const BULK_EXT=/\.(png|jpe?g|webp)$/i;
 function bulkIntro() {
@@ -537,11 +537,28 @@ function renderDetail() {
  const detail=$('#resource-detail'),scroll=detail.scrollTop,link=linker(S.data.tasks.map(x=>x.key)),run=t&&S.data.running?.[t.key],st=taskState(t);
  if(updateHTML(detail,`<h3>${esc(r.name)}</h3><p class="rv-caption">${esc(r.id)}</p><dl><dt>分类</dt><dd>${esc(S.boot.semantics[r.semantic]||r.semantic)}</dd><dt>使用范围</dt><dd>${esc(r.episodes.join('、')||'全剧共享')}</dd></dl>${t?`<dl><dt>状态</dt><dd><span class="rv-badge ${st.cls}">${esc(st.label)}</span>${run?.msg?` ${link(run.msg)}`:''}</dd><dt>输出</dt><dd><code>${esc(t.output)}</code></dd><dt>参数</dt><dd>${esc(JSON.stringify(t.params))}</dd><dt>依赖</dt><dd>${t.dependencies.length?link(t.dependencies.join('、')):'无'}</dd></dl>${t.done?(t.kind==='video'?`<video controls preload="metadata" src="${esc(fileURL(t.output))}"></video>`:`<img loading="lazy" alt="${esc(r.name)}" src="${esc(fileURL(t.output))}">`)+fileLink(t.output,'查看原文件'):''}<div class="rv-actions">${reviewButton(t)}${btn('查看 / 编辑提示词','prompt',`data-key="${esc(t.key)}"`)}${btn('交给 Agent 修订','revision',`data-key="${esc(t.key)}"`)}${t.done?btn(t.kind==='video'?'重新抽卡':'图片重抽','reroll',`data-key="${esc(t.key)}"`):''}${t.done||t.exists?btn('删除产物…','delete',`data-key="${esc(t.key)}"`):''}</div><h4>参考图（上传顺序）</h4>${refCards(t)}${t.kind==='video'?videoInputCards(t)+audioCards(t):''}${t.kind!=='video'?`<div class="rv-file-field"><span>手动放图</span>${fileButton('manual-file','选择图片…','image/png,image/jpeg,image/webp',`data-key="${esc(t.key)}" data-kind="${esc(t.kind)}"`)}<small>空位置可补图；已有图片可重新抽卡；修改材料内容请发起新版本修订。</small></div>`:''}${t.submitted?`<div class="rv-notice">已在「${esc(providerName(t.submitted.provider))}」提交任务 <code>${esc(t.submitted.task_id)}</code>（${esc(t.submitted.submitted_at)}），结果还没取回。下次生产只按此任务 ID 取回；修改参数不会重新生成。<div class="rv-actions">${btn('放弃这个任务，下次重新提交','drop-submitted',`data-key="${esc(t.key)}"`)}</div><small>查询或下载异常仍保留此 ID；服务商明确返回失败时自动解除，显示失败，下次生产提交新任务。需要提前重新生成时可手动放弃；新任务将重新计费。</small></div>`:''}${S.data.failures.filter(f=>f.target===t.key).map(f=>`<p class="rv-notice is-error">${esc(f.raw||f.title)}</p>`).join('')}`:'<p>声音身份与连续性元数据，无独立收费任务。</p>'}`))detail.scrollTop=scroll;
 }
-function refCards(t) {
- const refs=[...(t.handoff_refs||t.storyboard_refs||[]),...(t.reference_images||[])];
- if(!refs.length)return '<p>无参考图</p>';
+function referenceRows(t) {
+ // Match primary_refs and produce.py without reordering the live task.
+ const file=x=>x.url||x.file_ref||'';
+ const order=x=>x.order||x.image_n||0;
+ const primary='handoff_refs' in t?(t.handoff_refs||[]):(t.storyboard_refs?.length?t.storyboard_refs:
+   t.storyboard_ref?[{file_ref:t.storyboard_ref,sheet_id:'本段固定故事板',order:1}]:[]);
+ const refs=[...primary].sort((a,b)=>order(a)-order(b));
+ const extra=[...(t.reference_images||[])].sort((a,b)=>(a.image_n||0)-(b.image_n||0));
+ const seen=new Set(refs.map(file));
+ for(const x of extra){
+  const rel=file(x);
+  if(t.kind==='video'&&rel&&seen.has(rel))continue;
+  refs.push(x);seen.add(rel);
+ }
+ if(t.kind==='video'&&!extra.length&&t.aux_reference)refs.push({file_ref:t.aux_reference});
+ if(!refs.length)return [];
  const byOut=new Map(S.data.tasks.map(x=>[x.output,x]));
- const rows=refs.map(x=>{const rel=x.file_ref||x.url||'',src=byOut.get(rel),web=/^https?:/.test(rel);return {x,rel,src,web,st:src?taskState(src):{label:web?'外部链接':'外部文件',cls:''}};});
+ return refs.map(x=>{const rel=file(x),src=byOut.get(rel),web=/^https?:/.test(rel);return {x,rel,src,web,st:src?taskState(src):{label:web?'外部链接':'外部文件',cls:''}};});
+}
+function refCards(t) {
+ const rows=referenceRows(t);
+ if(!rows.length)return '<p>无参考图</p>';
  const waiting=rows.filter(r=>r.src&&!r.src.done);
  const head=waiting.length?`<p class="rv-notice rv-alert">${waiting.length} 张参考图还没好：${waiting.map(r=>`<button type="button" class="rv-link" data-action="jump" data-key="${esc(r.src.key)}">${esc(r.src.key)}</button>（${esc(r.st.label)}）`).join('、')}。它们做好之前这一条不会提交。</p>`:`<p class="rv-caption">${rows.length>1?`${rows.length} 张参考图都已就绪`:'参考图已就绪'}，点击图片放大预览；查看任务请点下方入口。</p>`;
  return head+`<div class="rv-refs">${rows.map(({x,rel,src,web,st})=>{const title=x.asset_id||x.sheet_id||src?.key||rel,url=web?rel:fileURL(rel);return `<div class="rv-ref" title="${esc(rel)}">${!src||src.done?`<button type="button" class="rv-ref-preview" data-action="preview-ref" data-src="${esc(url)}" data-title="${esc(title)}" aria-label="放大预览 ${esc(title)}"><img loading="lazy" alt="${esc(title)}" src="${esc(url)}"></button>`:`<span class="rv-ref-empty">${esc(st.label)}</span>`}<small>${esc(x.image_n||x.order||'')} · ${esc(title)}</small><span class="rv-badge ${st.cls}">${esc(st.label)}</span>${src?`<button type="button" class="rv-link" data-action="jump" data-key="${esc(src.key)}">查看任务</button>`:''}</div>`;}).join('')}</div>`;
@@ -584,6 +601,60 @@ async function setSelection(keys,value) {
  });
  await selectionQueue;
 }
+// The ordinary editor and the side-by-side view share a single draft and save action.
+const promptToggle=$('#prompt-capture'),promptMedia=$('#prompt-media');
+function clearPromptView(){
+ if(!promptMedia.hidden)setPromptCapture(false);
+ promptToggle.hidden=true;
+}
+function setPromptCapture(on){
+ const editor=S.editor;
+ if(on){
+  if(!editor?.previewTask)return;
+  showPromptMedia(editor.previewTask,editor);
+ }else{
+  $('video',promptMedia)?.pause();
+  editor?.restoreOutput?.();
+  if(editor)editor.restoreOutput=null;
+  promptMedia.replaceChildren();
+ }
+ promptMedia.hidden=!on;
+ $('#dialog').classList.toggle('rv-prompt-capture',on);
+ promptToggle.textContent=on?'退出截图模式':'截图模式';
+ promptToggle.setAttribute('aria-expanded',String(on));
+}
+promptToggle.addEventListener('click',()=>setPromptCapture(promptMedia.hidden));
+function showPromptMedia(task,editor){
+ const refs=referenceRows(task);
+ const images=refs.map(({x,rel,src,web,st},i)=>{
+  const title=x.asset_id||x.sheet_id||src?.key||('参考图 '+(i+1));
+  const thumb=rel&&(!src||src.done)?`<img src="${esc(web?rel:fileURL(rel))}" alt="${esc(title)}" loading="lazy">`:`<span>${esc(src?st.label:'缺少图片')}</span>`;
+  return `<figure title="${esc(title)}">${thumb}<figcaption>图 ${i+1}</figcaption></figure>`;
+ }).join('');
+ const names=(items,label)=>(items||[]).map((item,i)=>`<span class="rv-badge">${label} ${i+1}${item.name?' · '+esc(item.name):''}</span>`).join('');
+ const other=names(task.reference_videos,'视频')+names(task.reference_audios,'音频');
+ promptMedia.innerHTML=`<h3>生成结果</h3><div class="rv-prompt-result"></div>
+  <h3>引用素材 <small>${refs.length?'参考图 '+refs.length+' 张 · 上传顺序':other?'':'无'}</small></h3>
+  <div class="rv-prompt-refs"><div class="rv-prompt-thumbs">${images}</div>${other}</div>`;
+ // Reuse the selected image or video, including the frame chosen in the detail pane.
+ const media=$('#resource-detail > video, #resource-detail > img');
+ const slot=$('.rv-prompt-result',promptMedia);
+ if(media&&media.getAttribute('src')===fileURL(task.output)){
+  const parent=media.parentNode,next=media.nextSibling,scroll=parent.scrollTop;
+  media.pause?.();
+  const move=(to,ref)=>to.moveBefore?to.moveBefore(media,ref):to.insertBefore(media,ref);
+  move(slot,null);
+  editor.restoreOutput=()=>{
+   if(parent.isConnected&&(!next||next.parentNode===parent)){
+    move(parent,next);
+    parent.scrollTop=scroll;
+   }
+  };
+ }else{
+  const url=esc(fileURL(task.output));
+  slot.innerHTML=task.kind==='video'?`<video controls preload="metadata" src="${url}"></video>`:`<img alt="生成结果" src="${url}">`;
+ }
+}
 async function editPrompt(key) {
  dialog('编辑任务提示词','<p>正在读取当前版本…</p>');
  const editor={root:S.root,key};S.editor=editor;
@@ -591,8 +662,28 @@ async function editPrompt(key) {
   const data=await get('prompt-edit',editor);
   if(S.editor!==editor||S.root!==editor.root||!$('#dialog').open)return;
   Object.assign(editor,data);
-  $('#dialog-body').innerHTML=`<p><strong>${esc(key)}</strong> · 当前版本 ${esc(data.revision)}</p><label>任务提示词<textarea id="prompt-edit" rows="16" spellcheck="false">${esc(data.text)}</textarea></label><div id="prompt-edit-error" class="rv-notice is-error" role="alert" hidden></div><p class="rv-notice">保存后，本任务${data.affected.length>1?`及依赖它的 ${data.affected.length-1} 项下游`:''}使用新产物版本。旧产物保留，正在运行的批次不受影响；保存不会自动开始生产。缺少生产参数不影响保存，可在生产前补选。</p><details><summary>查看受影响的 ${data.affected.length} 项任务</summary>${data.affected.map(t=>`<p>${esc(S.boot.kinds[t.kind]||t.kind)} · ${esc(t.key)}</p>`).join('')}</details><div class="rv-actions">${btn('保存新版本','save-prompt','',true)}</div>`;
-  $('#prompt-edit').focus();
+  const task=S.data.tasks.find(t=>t.key===key);
+  const revision=S.data.publication?.revision;
+  const stale=!task||task.output!==data.output||(revision&&revision!==data.revision);
+  $('#dialog-body').innerHTML=`<p class="rv-prompt-caption"><strong>${esc(key)}</strong> · 当前版本 ${esc(data.revision)} <span id="prompt-draft" hidden>尚未保存</span></p>
+   ${stale?'<div class="rv-notice">材料版本已变化，暂不显示旧产物和引用。请关闭窗口并刷新项目。</div>':''}
+   <label for="prompt-edit">任务提示词</label>
+   <textarea id="prompt-edit" aria-label="任务提示词" rows="16" spellcheck="false"></textarea>
+   <div id="prompt-edit-error" class="rv-notice is-error" role="alert" hidden></div>
+   <div class="rv-prompt-save">
+    <p class="rv-notice">保存后，本任务${data.affected.length>1?`及依赖它的 ${data.affected.length-1} 项下游`:''}使用新产物版本。旧产物保留，正在运行的批次不受影响。保存不会自动开始生产。缺少生产参数不影响保存，可在生产前补选。</p>
+    <details><summary>查看受影响的 ${data.affected.length} 项任务</summary>
+    ${data.affected.map(t=>`<p>${esc(S.boot.kinds[t.kind]||t.kind)} · ${esc(t.key)}</p>`).join('')}</details>
+    <div class="rv-actions">${btn('保存新版本','save-prompt','',true)}</div>
+   </div>`;
+  const field=$('#prompt-edit');
+  field.value=data.text;
+  field.addEventListener('input',()=>{$('#prompt-draft').hidden=field.value===data.text;});
+  if(task?.done&&!stale){
+   editor.previewTask=task;
+   promptToggle.hidden=false;
+  }
+  field.focus({preventScroll:true});
  } catch(e) {if(S.editor===editor)$('#dialog-body').textContent=e.message;}
 }
 async function savePrompt() {
@@ -687,7 +778,13 @@ function settings() {
  if(S.tab==='providers')providerForm();else if(S.tab==='monitor')monitorForm();else if(S.tab==='limits')limitForm();else if(S.tab==='llm')llmForm();else if(S.tab==='upload')uploadForm();else if(S.tab==='reports')reportForm();else if(S.tab==='updates')updateForm();else featureForm();
 }
 function reportForm(){
- $('#settings-content').innerHTML=`<section class="rv-panel"><h3>主动上报错误日志</h3><p>遇到问题后点击“上报日志”，管理员可在当前账号下查看这份报告。所有服务商共用此入口。</p><form id="report-form"><div class="rv-fields">${field('问题类型','<select name="reason"><option value="task">生产任务失败</option><option value="network">连接或超时</option><option value="interface">界面操作异常或卡顿</option><option value="other">其他问题</option></select>')}${field('日志范围','<select name="hours"><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option></select>')}</div><p class="rv-caption">点击后发送所选时段最近最多 200 条脱敏诊断，包括成功与失败记录、设备标识、版本、服务商、模型、Key 来源及指纹、接口阶段与耗时。不会发送完整 Key、密码、提示词、素材或本地文件路径。详细日志仅在本机保留最近 7 天、最多 2000 条，升级前的详细请求无法补录。</p>${btn('上报日志','report-send','',true)} ${btn('刷新上报结果','report-refresh')}</form><div id="report-status" role="status"></div></section>`;
+ const providers=S.boot?.capabilities||[];
+ const netOptions=providers.map(c=>`<option value="${esc(c.id)}" ${c.id===S.provider?'selected':''}>${esc(c.name)}</option>`).join('');
+ $('#settings-content').innerHTML=`<section class="rv-panel"><h3>主动上报错误日志</h3><p>遇到问题后点击“上报日志”，管理员可在当前账号下查看这份报告。所有服务商共用此入口。</p><form id="report-form"><div class="rv-fields">${field('问题类型','<select name="reason"><option value="task">生产任务失败</option><option value="network">连接或超时</option><option value="interface">界面操作异常或卡顿</option><option value="other">其他问题</option></select>')}${field('日志范围','<select name="hours"><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option></select>')}</div><p class="rv-caption">点击后发送所选时段最近最多 200 条脱敏诊断，包括成功与失败记录、设备标识、版本、服务商、模型、Key 来源及指纹、接口阶段与耗时。不会发送完整 Key、密码、提示词、素材或本地文件路径。详细日志仅在本机保留最近 7 天、最多 2000 条，升级前的详细请求无法补录。</p>${btn('上报日志','report-send','',true)} ${btn('刷新上报结果','report-refresh')} ${btn('导出本地日志','report-export')}</form><p class="rv-caption" id="report-export-result" role="status"></p><div id="report-status" role="status"></div></section>
+ <section class="rv-panel"><h3>网络诊断</h3>
+ <p class="rv-caption">直连检测登录服务和所选服务商，各 3 次。只读取响应头，不带 Key，不创建任务。结果保存在本机，可导出日志或重新上报。</p>
+ <label>检测范围 <select id="network-provider"><option value="">只检测登录服务</option>${netOptions}</select></label>
+ ${btn('开始检测','network-check')}<div id="network-result" role="status"></div></section>`;
  refreshReport();
 }
 async function refreshReport(){
@@ -699,6 +796,32 @@ async function refreshReport(){
  }catch(e){if(S.page==='settings'&&S.tab==='reports')notice(e.message,true);}
 }
 async function sendReport(retryId){const form=$('#report-form'),d=Object.fromEntries(new FormData(form));await api('client-reports',retryId?{report_id:retryId}:{reason:d.reason,hours:Number(d.hours)});await refreshReport();}
+async function exportReport(){
+ const data=Object.fromEntries(new FormData($('#report-form'))),el=$('#report-export-result');
+ el.textContent='正在整理本机日志…';
+ try{
+  const out=await api('client-reports/export',{reason:data.reason,hours:Number(data.hours)});
+  el.textContent=`已将 ${out.count} 条脱敏记录保存到当前用户目录下的 Downloads 文件夹，文件名为 ${out.filename}`;
+ }catch(e){el.textContent=e.message;}
+}
+async function checkNetwork(){
+ const picker=$('#network-provider'),el=$('#network-result');
+ const provider=picker.value,name=picker.selectedOptions[0].textContent;
+ picker.disabled=true;
+ el.textContent='正在直连检测，每个目标检测 3 次，约需 3 至 30 秒…';
+ try{
+  const results=await api('network-check',{provider});
+  const reasons={timeout:'超时',dns:'解析失败',certificate:'证书校验失败',tls_eof:'TLS 意外断开',tls:'握手异常',reset:'连接重置',eof:'连接提前关闭',blocked:'非公网地址，未连接',connection:'连接失败',busy:'检测繁忙'};
+  el.innerHTML=Object.entries(results).map(([target,rows])=>{
+   const n=rows.filter(r=>r.status).length;
+   return `<h4>${target==='login'?'登录服务':esc(name)} · 收到响应 ${n}/${rows.length}</h4>`+rows.map((r,i)=>{
+    const timing=Object.entries(r.ms).map(([k,v])=>k.toUpperCase()+' '+v+' ms').join(' · ');
+    const state=r.status?'HTTP '+r.status:r.stage.toUpperCase()+' '+(reasons[r.error]||'检测失败');
+    return `<p>第 ${i+1} 次　<strong>${esc(state)}</strong>　<span class="rv-caption">${esc(timing)}</span></p>`;
+   }).join('');
+  }).join('')+'<p class="rv-caption">匿名访问返回 401 或 403 也代表收到响应。检测不能判断 Key 是否有效或任务能否生成。若连接失败，可切换手机热点后再测一次对比。</p>';
+ }catch(e){el.textContent=e.message;}finally{picker.disabled=false;}
+}
 async function monitorForm(){
  clearTimeout(monitorForm.timer);
  try{
@@ -805,6 +928,8 @@ const actions={
  'settings-tab':e=>{S.tab=e.dataset.tab;settings();},
  'report-send':()=>sendReport(),
  'report-retry':e=>sendReport(e.dataset.id),
+ 'report-export':exportReport,
+ 'network-check':checkNetwork,
  'report-refresh':()=>refreshReport(),
  'monitor-refresh':()=>monitorForm(),
  'monitor-run':async()=>{const r=await fetch('/api/provider-monitor/run',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),d=await r.json();if(!r.ok)throw Error(d.error?.message||d.error||'安排检测失败');notice(d.queued?'已安排后台检测，结果稍后自动刷新。':'距离上次手动检测不足 30 秒，请稍后查看结果。');await monitorForm();},
@@ -959,7 +1084,7 @@ document.addEventListener('change',safe(async e=>{const el=e.target;
   const box=input.parentElement.querySelector('[data-pms-provider]');if(box){box.dataset.pmsProvider=el.value;box.dataset.pmsModel=input.value;box.dataset.pmsModels=JSON.stringify(models);}
  }
 }));
-$('#dialog-close').addEventListener('click',closeDialog);$('#dialog').addEventListener('close',()=>{if($('#dialog').open)return;cancelAssemble();S.job='';S.jobRequest++;S.editor=null;S.del=null;});
+$('#dialog-close').addEventListener('click',closeDialog);$('#dialog').addEventListener('close',()=>{if($('#dialog').open)return;cancelAssemble();clearPromptView();S.job='';S.jobRequest++;S.editor=null;S.del=null;});
 $('#dialog').addEventListener('click',e=>{const d=$('#dialog');if(e.target!==d||!d.classList.contains('rv-job-dialog'))return;const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog();});
 $('#apply-advice').addEventListener('click',safe(()=>{const n=S.runtime?.advice?.limit;if(n==null||n<1)throw Error('当前样本不足，暂不能给出可用建议');S.tab='limits';show('settings');$('[name=global]').value=n;notice('建议已填入，检查各服务商额度后点击保存。');}));
 let cloudRefresh=null;
