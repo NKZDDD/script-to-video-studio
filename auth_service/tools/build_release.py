@@ -31,6 +31,7 @@ TOP.add("QUOTA-UPGRADE.md")
 TOP.add("PROVIDER-RELAY-UPGRADE.md")
 TOP.add("REFERENCE-ROUTING-UPGRADE.md")
 TOP.add("RECONCILIATION-UPGRADE.md")
+TOP.add("GIT-DEPLOY.md")
 TREES = {"studio_auth", "deploy", "examples", "tests", "tools"}
 SUFFIXES = {".py", ".sh", ".service", ".timer", ".conf", ".html", ".css", ".js"}
 

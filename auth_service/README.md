@@ -1,5 +1,7 @@
 # Respect 账号服务端 1.21.0
 
+新服务器部署、从压缩包切换到 Git 和日常升级请看[宝塔 Git 部署与迁移](GIT-DEPLOY.md)。服务端分支为 `deploy-server`，根目录已包含账号服务及转发模块。
+
 本版新增管理员异常对账、直连账单比对、用量逐条确认和转发任务次数结算。已有站点请先阅读[宝塔升级与验收](RECONCILIATION-UPGRADE.md)。Studio 和批量客户端安装包、发布清单及适配包单独交付。
 
 管理员可以分别配置 Respect Studio 和批量创作的登录权限。普通用户登录后看到已开通的应用。升级步骤见[应用权限说明](APPLICATION-ACCESS-UPGRADE.md)。
